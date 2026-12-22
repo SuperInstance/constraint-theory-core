@@ -42,47 +42,14 @@ pub fn enforce_ac3(problem: &ConstraintProblem, domains: &mut [Domain]) -> bool 
 /// Remove values from domain[xi] that have no support in domain[xj].
 /// Returns true if domain[xi] was pruned.
 fn revise(problem: &ConstraintProblem, domains: &mut [Domain], xi: usize, xj: usize) -> bool {
-    // Find the binary constraint between xi and xj.
-    let check = problem.constraints.iter().find_map(|c| {
-        if let Binary { a, b, check, .. } = c {
-            if (*a == xi && *b == xj) || (*a == xj && *b == xi) {
-                return Some(*check);
-            }
-        }
-        None
-    });
-
-    let check = match check {
-        Some(f) => f,
-        None => return false, // no constraint between them
-    };
-
-    // Determine whether the arc direction matches the constraint (a,b) ordering
-    let forward = problem.constraints.iter().any(|c| {
-        if let Binary { a, b, .. } = c {
-            *a == xi && *b == xj
-        } else {
-            false
-        }
-    });
-
-    let mut changed = false;
-    let xj_domain: Vec<i64> = domains[xj].clone();
-
+    let before = domains[xi].len();
+    let xj_domain = domains[xj].clone();
     domains[xi].retain(|&vx| {
-        let supported = if forward {
-            xj_domain.iter().any(|&vy| check(vx, vy))
-        } else {
-            // Arc is opposite constraint direction: swap parameter order
-            xj_domain.iter().any(|&vy| check(vy, vx))
-        };
-        if !supported {
-            changed = true;
-        }
-        supported
+        xj_domain
+            .iter()
+            .any(|&vy| problem.pair_consistent(xi, vx, xj, vy))
     });
-
-    changed
+    domains[xi].len() != before
 }
 
 #[cfg(test)]

@@ -54,7 +54,7 @@ impl Clause {
                 Some(&v) if v == l.sign() => return None, // satisfied
                 Some(_) => continue,                      // falsified
                 None => {
-                    if unassigned.is_some() {
+                    if unassigned.is_some_and(|u| u != l) {
                         return None; // >1 unassigned
                     }
                     unassigned = Some(l);
@@ -204,89 +204,53 @@ impl CDCL {
 
     /// Analyze conflict: 1-UIP learning scheme.
     /// Returns (learnt clause, backtrack level).
+    ///
+    /// Resolves the conflict clause with the reasons of its current-level literals, newest
+    /// first, until one current-level literal is left (the first unique implication point).
+    /// The learnt clause is implied by the problem, and is unit at the returned level.
+    /// At decision level 0 there is nothing to learn: the clause is empty.
     pub fn analyze(&mut self, conflict_idx: usize) -> (Clause, usize) {
+        let level = self.current_level();
+        if level == 0 {
+            return (Clause::learnt(Vec::new()), 0);
+        }
         let mut learnt: Vec<Lit> = Vec::new();
         let mut seen: HashSet<i64> = HashSet::new();
-        let mut counter = 0;
+        let mut at_level = 0; // seen variables of the current level not yet resolved away
+        let mut backtrack_level = 0;
         let mut ci = conflict_idx;
-
-        // Start with the conflict clause
-        let mut lit_ptr = self.trail.len().saturating_sub(1);
+        let mut trail_idx = self.trail.len();
 
         loop {
-            let clause = &self.clauses[ci];
-            // Resolve: for each lit in clause except the at-reference...
-            for &l in &clause.lits {
-                let v = l.var();
-                if seen.insert(v) {
-                    if self.antecedents.contains_key(&v) {
-                        // Only count literals from current decision level
-                        let assigned_at =
-                            self.trail.iter().rposition(|&(tv, _)| tv == v).unwrap_or(0);
-                        // Find decision level for this trail position
-                        let dl = self.level_of_trail_index(assigned_at);
-                        if dl == self.current_level() {
-                            counter += 1;
-                        }
-                        learnt.push(l);
-                    } else {
-                        // Decision variable at lower level — keep as terminal
-                        learnt.push(l);
-                    }
-                }
-            }
-
-            // Find the latest literal in the trail that's part of the conflict
-            while lit_ptr > 0 {
-                let (v, _) = self.trail[lit_ptr];
-                if seen.contains(&v) && self.antecedents.contains_key(&v) {
-                    break;
-                }
-                lit_ptr = lit_ptr.saturating_sub(1);
-            }
-
-            if lit_ptr == 0 || counter == 1 {
-                // 1-UIP reached
-                break;
-            }
-
-            // Resolve with antecedent of the latest literal
-            let (v, _) = self.trail[lit_ptr];
-            ci = *self.antecedents.get(&v).unwrap_or(&0);
-            counter -= 1;
-            lit_ptr = lit_ptr.saturating_sub(1);
-        }
-
-        // Remove current-level literals from learnt clause except the UIP
-        let final_lit = if lit_ptr < self.trail.len() {
-            Lit(if self.trail[lit_ptr].1 {
-                self.trail[lit_ptr].0
-            } else {
-                -self.trail[lit_ptr].0
-            })
-        } else {
-            learnt[0]
-        };
-        learnt.retain(|&l| {
-            let dl = self.level_of_var(l.var());
-            dl < self.current_level() || l == final_lit
-        });
-        learnt.push(final_lit.not());
-
-        let bt_level = learnt
-            .iter()
-            .filter_map(|&l| {
+            for &l in &self.clauses[ci].lits {
                 let dl = self.level_of_var(l.var());
-                if dl < self.current_level() {
-                    Some(dl)
-                } else {
-                    None
+                // What holds at level 0 always holds, so it adds nothing to the clause.
+                if dl == 0 || !seen.insert(l.var()) {
+                    continue;
                 }
-            })
-            .max()
-            .unwrap_or(0);
+                if dl == level {
+                    at_level += 1;
+                } else {
+                    learnt.push(l);
+                    backtrack_level = backtrack_level.max(dl);
+                }
+            }
 
-        (Clause::learnt(learnt), bt_level)
+            // The newest variable involved. Everything past the decision has a reason, and
+            // the decision itself is only reached as the last one standing.
+            let (var, value) = loop {
+                trail_idx -= 1;
+                if seen.contains(&self.trail[trail_idx].0) {
+                    break self.trail[trail_idx];
+                }
+            };
+            at_level -= 1;
+            if at_level == 0 {
+                learnt.push(Lit(if value { -var } else { var }));
+                return (Clause::learnt(learnt), backtrack_level);
+            }
+            ci = self.antecedents[&var];
+        }
     }
 
     fn level_of_var(&self, var: i64) -> usize {
@@ -321,12 +285,8 @@ impl CDCL {
     /// Main solve loop.
     pub fn solve(&mut self) -> Option<HashMap<i64, bool>> {
         // Unit propagation at level 0
-        if let Some(ci) = self.propagate() {
-            let (_learnt, bt) = self.analyze(ci);
-            self.backtrack_to(bt);
-            if bt == 0 {
-                return None; // conflict at level 0
-            }
+        if self.propagate().is_some() {
+            return None; // conflict at level 0
         }
 
         loop {

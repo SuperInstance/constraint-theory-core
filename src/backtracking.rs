@@ -78,6 +78,17 @@ pub fn solve_with_stats(
 
 // ---- Internal backtrack drivers ----
 
+/// The assignment, once no domain has a choice left. `None` if a domain is empty or a
+/// constraint is broken.
+fn complete(problem: &ConstraintProblem, domains: &[Domain]) -> Option<HashMap<usize, i64>> {
+    let result = domains
+        .iter()
+        .enumerate()
+        .map(|(i, d)| d.first().map(|&v| (i, v)))
+        .collect::<Option<HashMap<usize, i64>>>()?;
+    problem.is_satisfied(&result).then_some(result)
+}
+
 /// Simple chronological backtracking.
 fn backtrack(
     problem: &ConstraintProblem,
@@ -127,21 +138,7 @@ fn backtrack_mrv(
         .collect();
 
     if unassigned.is_empty() {
-        // All assigned (domains of size 1 = assigned)
-        let result: HashMap<usize, i64> = (0..domains.len())
-            .filter_map(|i| {
-                if domains[i].len() == 1 {
-                    Some((i, domains[i][0]))
-                } else {
-                    None
-                }
-            })
-            .collect();
-        return if problem.is_satisfied(&result) {
-            Some(result)
-        } else {
-            None
-        };
+        return complete(problem, domains);
     }
 
     let var = *unassigned.iter().min_by_key(|&&i| domains[i].len())?;
@@ -178,20 +175,7 @@ fn backtrack_mrv_fc(
         .collect();
 
     if unassigned.is_empty() {
-        let result: HashMap<usize, i64> = (0..domains.len())
-            .filter_map(|i| {
-                if domains[i].len() == 1 {
-                    Some((i, domains[i][0]))
-                } else {
-                    None
-                }
-            })
-            .collect();
-        return if problem.is_satisfied(&result) {
-            Some(result)
-        } else {
-            None
-        };
+        return complete(problem, domains);
     }
 
     let var = *unassigned.iter().min_by_key(|&&i| domains[i].len())?;
@@ -263,20 +247,7 @@ fn backtrack_mrv_no_fc(
         .collect();
 
     if unassigned.is_empty() {
-        let result: HashMap<usize, i64> = (0..domains.len())
-            .filter_map(|i| {
-                if domains[i].len() == 1 {
-                    Some((i, domains[i][0]))
-                } else {
-                    None
-                }
-            })
-            .collect();
-        return if problem.is_satisfied(&result) {
-            Some(result)
-        } else {
-            None
-        };
+        return complete(problem, domains);
     }
 
     let var = *unassigned.iter().min_by_key(|&&i| domains[i].len())?;
@@ -312,20 +283,7 @@ fn backtrack_mac(
         .collect();
 
     if unassigned.is_empty() {
-        let result: HashMap<usize, i64> = (0..domains.len())
-            .filter_map(|i| {
-                if domains[i].len() == 1 {
-                    Some((i, domains[i][0]))
-                } else {
-                    None
-                }
-            })
-            .collect();
-        return if problem.is_satisfied(&result) {
-            Some(result)
-        } else {
-            None
-        };
+        return complete(problem, domains);
     }
 
     let var = *unassigned.iter().min_by_key(|&&i| domains[i].len())?;
@@ -356,29 +314,9 @@ fn backtrack_mac(
 /// Forward check: remove values from domains[b] incompatible with domains[a] (now fixed).
 /// Returns true if domain was pruned.
 fn forward_check(problem: &ConstraintProblem, domains: &mut [Domain], a: usize, b: usize) -> bool {
-    let check = problem.constraints.iter().find_map(|c| {
-        if let Binary {
-            a: ca,
-            b: cb,
-            check,
-            ..
-        } = c
-        {
-            if (*ca == a && *cb == b) || (*ca == b && *cb == a) {
-                return Some(*check);
-            }
-        }
-        None
-    });
-
-    let check = match check {
-        Some(f) => f,
-        None => return false,
-    };
-
     let a_val = domains[a][0]; // a is assigned to single value
     let old_len = domains[b].len();
-    domains[b].retain(|&vb| check(a_val, vb));
+    domains[b].retain(|&vb| problem.pair_consistent(a, a_val, b, vb));
     domains[b].len() != old_len
 }
 
@@ -387,15 +325,13 @@ fn count_conflicts(problem: &ConstraintProblem, domains: &[Domain], var: usize, 
     let mut conflicts = 0;
     for c in &problem.constraints {
         if let Binary { a, b, check, .. } = c {
-            let other = if *a == var {
-                *b
+            conflicts += if *a == var {
+                domains[*b].iter().filter(|&&ov| !check(val, ov)).count()
             } else if *b == var {
-                *a
+                domains[*a].iter().filter(|&&ov| !check(ov, val)).count()
             } else {
-                continue;
+                0
             };
-            let removed = domains[other].iter().filter(|&&ov| !check(val, ov)).count();
-            conflicts += removed;
         }
     }
     conflicts

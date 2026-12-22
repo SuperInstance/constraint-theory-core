@@ -5,6 +5,21 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+- **CSP solvers could call a solvable problem unsolvable.** `enforce_ac3`, `solve_bt_fc`, `solve_bt_mac` and
+  `solve_with_stats` looked at only the first of several binary constraints on a pair, and could call an asymmetric
+  check (such as `<`) with its arguments swapped.
+- **`CDCL` could call a satisfiable formula unsatisfiable.** 1-UIP analysis learnt clauses that the formula does not
+  imply. It now resolves properly.
+- A variable with an empty domain is no longer left out of a "solution".
+
+### Added
+- `ConstraintProblem::pair_consistent`, which checks every binary constraint between two variables in declared order.
+- `tests/solver_soundness.rs`: every solver against brute force on 4,000 random problems.
+- `examples/scheduling.rs`: asymmetric constraints, solved and explained.
+
 ## [1.0.1] - 2025-01-27
 
 ### Added
