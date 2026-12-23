@@ -141,6 +141,27 @@ impl ConstraintProblem {
         true
     }
 
+    /// Do `a = va` and `b = vb` satisfy every binary constraint between the two?
+    ///
+    /// Each check gets its arguments in the order its constraint declared them, whichever
+    /// way round the variables are given here, and all constraints on the pair are consulted.
+    pub fn pair_consistent(&self, a: usize, va: i64, b: usize, vb: i64) -> bool {
+        self.constraints.iter().all(|c| match c {
+            Constraint::Binary {
+                a: x, b: y, check, ..
+            } => {
+                if (*x, *y) == (a, b) {
+                    check(va, vb)
+                } else if (*x, *y) == (b, a) {
+                    check(vb, va)
+                } else {
+                    true
+                }
+            }
+            _ => true,
+        })
+    }
+
     /// Full check of a complete assignment.
     pub fn is_satisfied(&self, assignment: &HashMap<usize, i64>) -> bool {
         for c in &self.constraints {
