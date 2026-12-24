@@ -6,10 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 > **Version note.** The 1.x and 2.x releases of this crate are yanked, so they cannot be
-> installed. The current line is 0.1.x: `0.1.0` was published with the solver faults
-> described below, and `0.1.1` is the release that fixes them.
+> installed. `0.1.0` was published with the solver faults
+> described below, `0.1.1` fixed them but does not always snap to the nearest point, and `0.2.0` does.
 
 ## [Unreleased]
+
+## [0.2.0] - 2026-12-24
 
 **Snap results change.** The same input can snap to a different (nearer) point than in 0.1.1, so machines that must
 agree have to run the same version.

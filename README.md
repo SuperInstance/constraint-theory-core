@@ -119,8 +119,7 @@ the nearest exact point to this input?" in O(log N). "Nearest" is judged in
 cargo add constraint-theory-core
 ```
 
-The published 0.1.1 has snapping faults that are fixed on `main` but not yet
-released; see [Limitations](#limitations-honest-ones).
+Use 0.2.0 or later: 0.1.1 does not always snap to the nearest point. See [Limitations](#limitations-honest-ones).
 
 Zero runtime dependencies (`[dependencies]` in `Cargo.toml` is empty; `rand`
 and `criterion` are dev-dependencies used only by tests and benchmarks). The
@@ -128,7 +127,7 @@ crate is `#![deny(missing_docs)]` at the root — every public item is
 documented. The only `unsafe` code in the crate lives in `src/simd.rs`, where
 it wraps AVX2 intrinsics behind a safe public API (`snap_batch_simd`); every
 other module is plain safe Rust. Published on [crates.io](https://crates.io/crates/constraint-theory-core)
-(current version 0.1.1), with API docs rendered at [docs.rs](https://docs.rs/constraint-theory-core).
+(use 0.2.0 or later), with API docs rendered at [docs.rs](https://docs.rs/constraint-theory-core).
 
 ## Verify it works
 
@@ -330,7 +329,7 @@ triples.)
 | **Quantization noise** | Snapping moves the input to the nearest lattice point; the input is rarely *on* a point. | Always check the returned `noise` value; if it's high, your input sat between lattice points and the snap may not mean what you want. |
 | **SIMD batch is a linear search** | `snap_batch_simd` compares each input with every point. | It agrees with the scalar path bit for bit, but use `snap_batch` unless your lattice is very small. |
 | **Only the snap is bit-reproducible** | Polar quantization and the holonomy rotation helpers call `sin`, `cos` or `atan2`. | Their last bits can differ between platforms. |
-| **0.1.1 snaps differently** | 0.1.1 could not reach about a tenth of its lattice, was missing three of the eight reflections, and its SIMD path often disagreed with the scalar one. | Fixed but not yet published: see [CHANGELOG.md](CHANGELOG.md). Don't mix the two versions between machines that must agree. |
+| **0.1.1 snaps differently** | 0.1.1 could not reach about a tenth of its lattice, was missing three of the eight reflections, and its SIMD path often disagreed with the scalar one. | Fixed in 0.2.0: see [CHANGELOG.md](CHANGELOG.md). Don't mix the two versions between machines that must agree. |
 
 ## Quality
 
@@ -378,7 +377,7 @@ cargo fmt && cargo clippy -- -D warnings && cargo test
   author={SuperInstance},
   year={2025},
   url={https://github.com/SuperInstance/constraint-theory-core},
-  version={0.1.1}
+  version={0.2.0}
 }
 ```
 
