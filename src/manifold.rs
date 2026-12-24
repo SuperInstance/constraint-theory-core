@@ -127,7 +127,7 @@ impl PythagoreanManifold {
     /// println!("Generated {} states", manifold.state_count());
     /// ```
     pub fn new(density: usize) -> Self {
-        let mut states = Vec::with_capacity(density * 5);
+        let mut states = Vec::new();
 
         for m in 2..density {
             for n in 1..m {
@@ -142,6 +142,9 @@ impl PythagoreanManifold {
                     states.push([-a / c, b / c]);
                     states.push([a / c, -b / c]);
                     states.push([-a / c, -b / c]);
+                    states.push([-b / c, a / c]);
+                    states.push([b / c, -a / c]);
+                    states.push([-b / c, -a / c]);
                 }
             }
         }
@@ -200,19 +203,10 @@ impl PythagoreanManifold {
     /// - Zero vector: Returns ([1.0, 0.0], 0.0)
     /// - NaN/Infinity: Returns ([1.0, 0.0], 1.0) as error indicator
     pub fn snap(&self, vector: [f32; 2]) -> ([f32; 2], f32) {
-        // Validate input - handle NaN and Infinity gracefully
-        if !vector[0].is_finite() || !vector[1].is_finite() {
-            // Return error indicator: noise=1.0 signals invalid input
-            return ([1.0, 0.0], 1.0);
-        }
-
-        let norm = (vector[0] * vector[0] + vector[1] * vector[1]).sqrt();
-
-        if norm < 1e-10 {
-            return ([1.0, 0.0], 0.0);
-        }
-
-        let v_in = [vector[0] / norm, vector[1] / norm];
+        let v_in = match normalize(vector) {
+            Ok(v) => v,
+            Err(fixed) => return fixed,
+        };
 
         // Use KD-tree for O(log N) nearest neighbor lookup
         if let Some((nearest, _idx, _dist_sq)) = self.kdtree.nearest(&v_in) {
@@ -242,11 +236,10 @@ impl PythagoreanManifold {
 
     /// SIMD-optimized batch snapping
     ///
-    /// Processes multiple vectors at once using AVX2 SIMD instructions.
-    /// Achieves 8-16x speedup over scalar implementation.
-    ///
-    /// ⚠️ **WARNING**: SIMD path may have platform-dependent behavior for tie-breaking.
-    /// For consensus-critical code, use `snap_batch()` (scalar) instead.
+    /// Processes eight vectors at once using AVX2, searching the whole lattice.
+    /// Returns the same bits as [`snap`](Self::snap), but costs O(N) per vector,
+    /// so [`snap_batch`](Self::snap_batch) is far faster for all but very small
+    /// lattices.
     ///
     /// # Arguments
     ///
@@ -264,10 +257,7 @@ impl PythagoreanManifold {
     /// SIMD-optimized batch snapping with pre-allocated buffer
     ///
     /// This version avoids allocation by writing into a provided buffer.
-    /// Use this for maximum performance in hot loops.
-    ///
-    /// ⚠️ **WARNING**: SIMD path may have platform-dependent behavior.
-    /// For consensus-critical code, use `snap_batch_into()` instead.
+    /// See [`snap_batch_simd`](Self::snap_batch_simd) for its cost.
     ///
     /// # Arguments
     ///
@@ -279,8 +269,7 @@ impl PythagoreanManifold {
 
     /// Scalar batch snapping (fallback for non-SIMD or small batches)
     ///
-    /// ✅ **RECOMMENDED** for consensus-critical code.
-    /// Uses deterministic scalar path with explicit tie-breaking.
+    /// Uses the KD-tree path of [`snap`](Self::snap), with explicit tie-breaking.
     ///
     /// # Arguments
     ///
@@ -457,20 +446,29 @@ impl PythagoreanManifold {
         errors
     }
 
-    /// Get maximum angular error for this manifold density
+    /// Worst-case angle, in radians, between an input and the point it snaps to
     ///
-    /// Returns the worst-case angular deviation from true input direction.
-    /// For density 200 (~1000 states): approximately 0.36° (0.0063 radians)
+    /// This is half of the widest gap in the lattice, which is the gap next to
+    /// each axis: about `1 / (2 * density)`, so ~0.0025 rad (0.14°) at density
+    /// 200. The average gap is far smaller.
     ///
-    /// # Formula
-    ///
-    /// Maximum angular separation ≈ π / state_count
+    /// This is a diagnostic. It uses the platform's `atan`, and is not on the
+    /// snapping path.
     pub fn max_angular_error(&self) -> f32 {
-        if self.valid_states.is_empty() {
-            return std::f32::consts::PI;
+        // Four axis points and no triples: they are a quarter turn apart.
+        if self.valid_states.len() <= 4 {
+            return std::f32::consts::FRAC_PI_4;
         }
-        // Conservative estimate: worst case is half the angular spacing
-        std::f32::consts::PI / self.valid_states.len() as f32
+        // The point nearest an axis comes from the largest m, with n = m - 1.
+        // Recover m from the lattice: the smallest positive y is that point's
+        // short leg over its hypotenuse.
+        let [x, y] = self
+            .valid_states
+            .iter()
+            .copied()
+            .filter(|p| p[0] > 0.0 && p[1] > 0.0)
+            .fold([1.0, 1.0], |best, p| if p[1] < best[1] { p } else { best });
+        0.5 * (y / x).atan()
     }
 
     /// Get recommended noise threshold for a use case
@@ -504,6 +502,30 @@ impl PythagoreanManifold {
 /// Tuple of (snapped_vector, noise)
 pub fn snap(manifold: &PythagoreanManifold, vector: [f32; 2]) -> ([f32; 2], f32) {
     manifold.snap(vector)
+}
+
+/// Scale a vector to unit length, the same way on the scalar and SIMD paths.
+///
+/// `Err` carries the answer for an input that has no direction: `noise` is 1.0
+/// for NaN or infinity, and 0.0 for the zero (or vanishingly small) vector.
+/// Only `+ - * /` and `sqrt` are used, which IEEE 754 rounds exactly.
+pub(crate) fn normalize(vector: [f32; 2]) -> Result<[f32; 2], ([f32; 2], f32)> {
+    let [mut x, mut y] = vector;
+    if !x.is_finite() || !y.is_finite() {
+        return Err(([1.0, 0.0], 1.0));
+    }
+    let mut norm = (x * x + y * y).sqrt();
+    if norm.is_infinite() {
+        // The squares overflowed. Scale down first.
+        let largest = x.abs().max(y.abs());
+        x /= largest;
+        y /= largest;
+        norm = (x * x + y * y).sqrt();
+    }
+    if norm < 1e-10 {
+        return Err(([1.0, 0.0], 0.0));
+    }
+    Ok([x / norm, y / norm])
 }
 
 fn gcd(a: usize, b: usize) -> usize {

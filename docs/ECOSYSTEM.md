@@ -24,7 +24,6 @@ This document provides a comprehensive overview of the Constraint Theory ecosyst
 │  │  │  constraint-theory-research                                            │  │    │
 │  │  │  ├── Mathematical Foundations (Ω-geometry, Φ-folding operator)         │  │    │
 │  │  │  ├── Theoretical Guarantees (zero-hallucination proofs)               │  │    │
-│  │  │  ├── arXiv:2503.15847                                                  │  │    │
 │  │  │  └── Open Problems (3D, GPU, High-Dim)                                 │  │    │
 │  │  └───────────────────────────────────────────────────────────────────────┘  │    │
 │  └────────────────────────────────────┬────────────────────────────────────────┘    │
@@ -456,7 +455,7 @@ fn validated_snap(manifold: &PythagoreanManifold, v: [f32; 2]) -> Result<([f32; 
 
 ## External Resources
 
-- **arXiv Paper:** [arXiv:2503.15847](https://arxiv.org/abs/2503.15847)
+- **Cite the software:** [constraint-theory-core](https://github.com/SuperInstance/constraint-theory-core)
 - **Live Demos:** [constraint-theory.superinstance.ai](https://constraint-theory.superinstance.ai)
 - **API Docs:** [docs.rs/constraint-theory-core](https://docs.rs/constraint-theory-core)
 

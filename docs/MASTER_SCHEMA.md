@@ -63,7 +63,6 @@ noise = 1 - cos(d_g) < 1 - cos(π/(2n))
 │  │  constraint-theory-research                                          │    │
 │  │  ├── Mathematical Foundations (Ω-geometry, Φ-folding)                │    │
 │  │  ├── Theoretical Guarantees (zero-hallucination proofs)             │    │
-│  │  ├── arXiv Paper (arXiv:2503.15847)                                  │    │
 │  │  └── Open Problems (3D, GPU, High-Dim)                               │    │
 │  └────────────────────────────────┬────────────────────────────────────┘    │
 │                                   │                                          │
@@ -443,8 +442,8 @@ cargo build --release --features simd
 
 | Core Version | Python Version | Web Version | Research Version | WASM |
 |--------------|----------------|-------------|------------------|------|
-| 1.0.1 | 1.0.1+ | Current | arXiv:2503.15847 | v1.0.1 |
-| 1.0.0 | 1.0.0+ | Current | arXiv:2503.15847 | v1.0.0 |
+| 1.0.1 | 1.0.1+ | Current | — | v1.0.1 |
+| 1.0.0 | 1.0.0+ | Current | — | v1.0.0 |
 
 ### API Stability Guarantee
 

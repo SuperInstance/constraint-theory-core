@@ -69,6 +69,10 @@ impl FastPercolation {
 
     /// Computes rigidity metrics for a graph
     ///
+    /// Note: `is_rigid` tests only that there are at least 2V-3 edges. It does
+    /// not check Laman's condition on subgraphs, so it can report a floppy
+    /// graph as rigid.
+    ///
     /// Uses Laman's theorem to determine if a graph is minimally rigid.
     /// A graph with V vertices is minimally rigid if it has exactly 2V-3 edges
     /// and every subgraph with k vertices has at most 2k-3 edges.

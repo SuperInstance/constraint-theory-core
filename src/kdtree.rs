@@ -103,9 +103,10 @@ impl KDTree {
             let median_point_idx = sorted_indices[median_idx];
             let split_value = points[median_point_idx][dimension];
 
-            // Partition into left and right
+            // Partition into left and right. The median point goes right, so
+            // that every point ends up in a leaf.
             let left_indices = &sorted_indices[..median_idx];
-            let right_indices = &sorted_indices[median_idx + 1..];
+            let right_indices = &sorted_indices[median_idx..];
 
             // Recursively build subtrees
             let left = Self::build_recursive(points, left_indices, depth + 1);
@@ -198,7 +199,8 @@ impl KDTree {
 
                 // Check if we need to search the other side
                 let dist_to_split_plane = query_val - *split_value;
-                if dist_to_split_plane * dist_to_split_plane < *best_dist_sq {
+                // `<=`, so that an equally near point with a lower index is found.
+                if dist_to_split_plane * dist_to_split_plane <= *best_dist_sq {
                     // The other side could have a closer point
                     self.nearest_recursive(
                         &second.root,

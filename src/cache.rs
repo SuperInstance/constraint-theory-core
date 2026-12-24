@@ -135,6 +135,9 @@ fn generate_pythagorean_lattice(density: usize) -> (Vec<(u32, u32, u32)>, Vec<[f
                 vectors.push([-a_c, b_c]);
                 vectors.push([a_c, -b_c]);
                 vectors.push([-a_c, -b_c]);
+                vectors.push([-b_c, a_c]);
+                vectors.push([b_c, -a_c]);
+                vectors.push([-b_c, -a_c]);
             }
         }
     }

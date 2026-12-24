@@ -52,7 +52,7 @@
 //! | Operation | Complexity | Notes |
 //! |-----------|------------|-------|
 //! | Single snap | O(log N) | KD-tree lookup |
-//! | Batch snap | O(n log N) | SIMD optimized |
+//! | Batch snap | O(n log N) | KD-tree; the SIMD variant is O(n N) |
 //! | Holonomy check | O(n²) | Spectral method |
 //! | Lattice cache | O(1) | Thread-safe |
 //!
@@ -306,7 +306,11 @@ pub fn hidden_dimensions(epsilon: f32) -> usize {
     (1.0 / epsilon).log2().ceil() as usize
 }
 
-/// Compute maximum angular error for a manifold
+/// Half the average spacing of `state_count` points on a circle, in radians
+///
+/// This is a typical figure, **not** a worst case: the lattice is unevenly
+/// spaced. For a bound, use
+/// [`PythagoreanManifold::max_angular_error`](manifold::PythagoreanManifold::max_angular_error).
 ///
 /// # Arguments
 ///
@@ -314,7 +318,7 @@ pub fn hidden_dimensions(epsilon: f32) -> usize {
 ///
 /// # Returns
 ///
-/// Maximum angular deviation in radians
+/// `π / state_count`
 ///
 /// # Example
 ///
