@@ -15,6 +15,9 @@ Snap results do not change: every lookup returns the same bits as 0.2.0.
 
 ### Added
 - `snap_exact` and `ExactTriple`: the nearest Pythagorean point as whole numbers, at any density, without a lattice.
+- `golden`, for three dimensions. `Cell` gives a direction an address with whole numbers only, on cells whose areas
+  differ by 1.27 at most. `TurnCode` writes a rotation in 12 to 32 bits, with a worst error of 0.108 degrees at 32.
+  `Golden` is exact arithmetic with a + b phi, and `turns` the sixty rotations of the icosahedron. See `docs/GOLDEN.md`.
 
 ### Changed
 - `PythagoreanManifold` finds points by their angle instead of through a KD-tree. Snapping is about 3 to 5 times faster
