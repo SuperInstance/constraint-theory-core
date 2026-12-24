@@ -121,7 +121,7 @@ crate is `#![deny(missing_docs)]` at the root — every public item is
 documented. The only `unsafe` code in the crate lives in `src/simd.rs`, where
 it wraps AVX2 intrinsics behind a safe public API (`snap_batch_simd`); every
 other module is plain safe Rust. Published on [crates.io](https://crates.io/crates/constraint-theory-core)
-(current version 2.2.0), with API docs rendered at [docs.rs](https://docs.rs/constraint-theory-core).
+(current version 0.1.1), with API docs rendered at [docs.rs](https://docs.rs/constraint-theory-core).
 
 ## Verify it works
 
@@ -152,7 +152,7 @@ that point's identity is the integer triple `(3, 4, 5)`, not a float
 computation that could round differently elsewhere.
 
 ```bash
-cargo test    # 262 tests pass (2 ignored); see the Quality section for the breakdown
+cargo test    # 267 tests pass (2 ignored); see the Quality section for the breakdown
 ```
 
 ## What it's good for
@@ -317,7 +317,7 @@ triple is the fact.
 
 | Metric | Value |
 |---|---|
-| Tests | 262 passing, 2 ignored (136 unit + 30 integration + 54 module-coverage + 42 doc-tests, as reported by `cargo test`'s four sections — rerun to verify) |
+| Tests | 267 passing, 2 ignored (136 unit + 30 integration + 54 module-coverage + 5 solver-soundness + 42 doc-tests, as reported by `cargo test`'s five sections — rerun to verify) |
 | Dependencies | Zero runtime dependencies |
 | `unsafe` | Confined to `src/simd.rs` (AVX2 intrinsics), behind a safe public wrapper. Every other module is safe Rust. |
 | Lints | `#![deny(missing_docs)]`, `#![warn(clippy::all)]` at the crate root |
@@ -335,7 +335,7 @@ triple is the fact.
 
 | Repo | What it is |
 |---|---|
-| **[constraint-theory-core](https://github.com/SuperInstance/constraint-theory-core)** | This crate. Rust, zero deps, 262 tests. |
+| **[constraint-theory-core](https://github.com/SuperInstance/constraint-theory-core)** | This crate. Rust, zero deps, 267 tests. |
 | **[constraint-theory-python](https://github.com/SuperInstance/constraint-theory-python)** | Python bindings. NumPy + PyTorch. |
 | **[constraint-theory-web](https://github.com/SuperInstance/constraint-theory-web)** | 50 interactive demos. |
 | **[constraint-theory-math](https://github.com/SuperInstance/constraint-theory-math)** | Proofs, sheaf cohomology, errata. |
@@ -360,7 +360,7 @@ cargo fmt && cargo clippy -- -D warnings && cargo test
   author={SuperInstance},
   year={2025},
   url={https://github.com/SuperInstance/constraint-theory-core},
-  version={2.2.0}
+  version={0.1.1}
 }
 ```
 
