@@ -1,6 +1,6 @@
 [package]
 name = "constraint-theory-core"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 rust-version = "1.75"
 description = "Deterministic manifold snapping with O(log n) KD-tree indexing — maps continuous vectors to exact Pythagorean coordinates"
@@ -17,6 +17,13 @@ exclude = [
     "examples/*",
     ".github/*",
     ".git/*",
+    "memory/*",
+    "reviews/*",
+    "AGENT.md",
+    "CHARTER.md",
+    "DOCKSIDE-EXAM.md",
+    "SYNERGY-ANALYSIS.md",
+    "agent_context.json",
 ]
 
 [dependencies]
