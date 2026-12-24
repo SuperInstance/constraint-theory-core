@@ -5,12 +5,11 @@
 //!
 //! # Performance Optimization
 //!
-//! Uses KD-tree for O(log N) nearest neighbor lookup instead of O(N) linear search.
-//! This provides 5-10x speedup for single-vector snapping operations.
-//! SIMD batch processing is used for multiple vectors.
+//! The points lie on a circle, so they are indexed by angle: a lookup goes
+//! straight to the right arc and compares a few neighbours, however many points
+//! there are. [`snap_exact`](crate::snap_exact) does without the points.
 
-use crate::kdtree::KDTree;
-use crate::simd::snap_batch_simd;
+use crate::circle::CircleIndex;
 use crate::{CTErr, CTResult};
 
 /// A Pythagorean triple (a, b, c) where a² + b² = c²
@@ -89,22 +88,12 @@ impl PythagoreanTriple {
 /// Pythagorean manifold for deterministic vector snapping
 ///
 /// Pre-computes all valid Pythagorean triples up to a density
-/// parameter and provides O(log N) snapping via KD-tree lookup.
+/// parameter and snaps in near-constant time through an index by angle.
+#[derive(Clone)]
 pub struct PythagoreanManifold {
     valid_states: Vec<[f32; 2]>,
-    /// KD-tree for fast O(log N) nearest neighbor lookup
-    kdtree: KDTree,
-}
-
-impl Clone for PythagoreanManifold {
-    fn clone(&self) -> Self {
-        // Rebuild KD-tree from valid states (O(N log N) but acceptable for clone)
-        let kdtree = KDTree::build(&self.valid_states);
-        Self {
-            valid_states: self.valid_states.clone(),
-            kdtree,
-        }
-    }
+    /// The same points in order round the circle.
+    index: CircleIndex,
 }
 
 impl PythagoreanManifold {
@@ -154,12 +143,11 @@ impl PythagoreanManifold {
         states.push([-1.0, 0.0]);
         states.push([0.0, -1.0]);
 
-        // Build KD-tree for fast O(log N) nearest neighbor lookup
-        let kdtree = KDTree::build(&states);
+        let index = CircleIndex::build(&states);
 
         Self {
             valid_states: states,
-            kdtree,
+            index,
         }
     }
 
@@ -188,7 +176,8 @@ impl PythagoreanManifold {
 
     /// Snap a vector to the nearest Pythagorean triple
     ///
-    /// Uses KD-tree for O(log N) nearest neighbor lookup.
+    /// The nearest is judged by `f32` squared distance; a tie goes to the point
+    /// that comes first in [`states`](Self::states).
     ///
     /// # Arguments
     ///
@@ -208,38 +197,18 @@ impl PythagoreanManifold {
             Err(fixed) => return fixed,
         };
 
-        // Use KD-tree for O(log N) nearest neighbor lookup
-        if let Some((nearest, _idx, _dist_sq)) = self.kdtree.nearest(&v_in) {
-            // Calculate resonance from dot product
-            let resonance = nearest[0] * v_in[0] + nearest[1] * v_in[1];
-            let noise = 1.0 - resonance;
-            (nearest, noise)
-        } else {
-            // Fallback to linear search if KD-tree is empty (shouldn't happen)
-            let mut max_resonance = f32::MIN;
-            let mut best_idx = 0;
-
-            for (i, state) in self.valid_states.iter().enumerate() {
-                let resonance = state[0] * v_in[0] + state[1] * v_in[1];
-                if resonance > max_resonance {
-                    max_resonance = resonance;
-                    best_idx = i;
-                }
-            }
-
-            let snapped = self.valid_states[best_idx];
-            let noise = 1.0 - max_resonance;
-
-            (snapped, noise)
-        }
+        // The lattice always holds the four axis points, so it is never empty.
+        let nearest = self.index.nearest(v_in).unwrap_or([1.0, 0.0]);
+        let resonance = nearest[0] * v_in[0] + nearest[1] * v_in[1];
+        (nearest, 1.0 - resonance)
     }
 
-    /// SIMD-optimized batch snapping
+    /// Batch snapping into a new `Vec`
     ///
-    /// Processes eight vectors at once using AVX2, searching the whole lattice.
-    /// Returns the same bits as [`snap`](Self::snap), but costs O(N) per vector,
-    /// so [`snap_batch`](Self::snap_batch) is far faster for all but very small
-    /// lattices.
+    /// Returns the same bits as [`snap`](Self::snap). The name is from when this
+    /// compared every point eight vectors at a time; the index by angle is far
+    /// faster than that. [`simd::snap_batch_simd`](crate::simd::snap_batch_simd)
+    /// still does it, for a list of points of your own.
     ///
     /// # Arguments
     ///
@@ -250,26 +219,31 @@ impl PythagoreanManifold {
     /// Vector of (snapped_vector, noise) tuples
     pub fn snap_batch_simd(&self, vectors: &[[f32; 2]]) -> Vec<([f32; 2], f32)> {
         let mut results = vec![([0.0, 0.0], 0.0f32); vectors.len()];
-        snap_batch_simd(&self.valid_states, vectors, &mut results);
+        self.snap_batch(vectors, &mut results);
         results
     }
 
-    /// SIMD-optimized batch snapping with pre-allocated buffer
+    /// Batch snapping with pre-allocated buffer
     ///
     /// This version avoids allocation by writing into a provided buffer.
-    /// See [`snap_batch_simd`](Self::snap_batch_simd) for its cost.
+    /// See [`snap_batch_simd`](Self::snap_batch_simd) for its name.
     ///
     /// # Arguments
     ///
     /// * `vectors` - Input vectors to snap
     /// * `results` - Output buffer (must have same length as vectors)
     pub fn snap_batch_simd_into(&self, vectors: &[[f32; 2]], results: &mut [([f32; 2], f32)]) {
-        snap_batch_simd(&self.valid_states, vectors, results);
+        assert_eq!(
+            vectors.len(),
+            results.len(),
+            "Input and output buffers must have same length"
+        );
+        self.snap_batch(vectors, results);
     }
 
-    /// Scalar batch snapping (fallback for non-SIMD or small batches)
+    /// Batch snapping
     ///
-    /// Uses the KD-tree path of [`snap`](Self::snap), with explicit tie-breaking.
+    /// Calls [`snap`](Self::snap) for each vector.
     ///
     /// # Arguments
     ///

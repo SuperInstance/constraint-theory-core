@@ -76,11 +76,10 @@ and you have a point on the unit circle *whose definition is the integers
 machine, in every frame, forever.
 
 There are infinitely many such triples. This crate precomputes all the useful
-ones up to a resolution you choose, indexes them in a **KD-tree** (a way of
-organizing points in space so that "find the nearest one" visits only a
-handful of candidates instead of checking every single point — the difference
-between O(log N) and O(N) per lookup), and snaps any input vector to its
-nearest exact neighbor. The snap uses only `+ - * /`, `sqrt` and comparisons,
+ones up to a resolution you choose, keeps them in order **round the circle**
+(they all sit on it, so "find the nearest one" goes straight to the right arc
+and compares a few neighbors instead of checking every single point), and snaps
+any input vector to its nearest exact neighbor. The snap uses only `+ - * /`, `sqrt` and comparisons,
 so the same input gives the same bits on any target that follows IEEE 754.
 
 That is the whole idea. The rest of this document is the details.
@@ -109,8 +108,8 @@ gives `(3, 4, 5)`; `m=3, n=2` gives `(5, 12, 13)`; `m=4, n=1` gives `(15, 8, 17)
 Normalize each to `(a/c, b/c)` and you get an exact rational point on the unit
 circle. There are infinitely many triples, but only finitely many below any
 chosen `m`. This crate enumerates them once, reflects them into all eight
-octants of the circle, hands the result to a **KD-tree**, and answers "what's
-the nearest exact point to this input?" in O(log N). "Nearest" is judged in
+octants of the circle, files them by angle, and answers "what's the nearest
+exact point to this input?" by looking at a few of them. "Nearest" is judged in
 `f32`, and ties go to the point generated first.
 
 ## Install
@@ -210,9 +209,10 @@ let (quantized, _) = manifold.snap(project_to_2d(&embedding));
 
 | Feature | What it does |
 |---|---|
-| **Exact snapping** | Map any 2D vector to the nearest Pythagorean rational. O(log N) per lookup. |
-| **KD-tree spatial index** | Built once; O(log N) to query on average. Ties go to the lowest index, so every machine agrees. |
-| **SIMD batch** | 8 × f32 at once on AVX2, auto-detected at runtime, returning the same bits as the scalar path. It searches the whole lattice, so it is far **slower** than the KD-tree (see Benchmarks). |
+| **Snapping** | Map any 2D vector to the nearest Pythagorean rational. Near-constant time per lookup, through an index by angle. Ties go to the point generated first, so every machine agrees. |
+| **Snapping without a lattice** | `snap_exact` returns the triangle itself, `(a, b, c)` in whole numbers, for any density, with nothing built or stored. It walks the Stern-Brocot tree of fractions. |
+| **KD-tree** | `KDTree`, a general nearest-point index for 2D points of your own. |
+| **SIMD batch** | 8 × f32 at once on AVX2, auto-detected at runtime, returning the same bits as the scalar path. `simd::snap_batch_simd` compares every point, so it is for short lists of your own; the lattice's methods use the index. |
 | **Holonomy verification** | *Holonomy* is what happens when you carry a direction around a closed loop of constraints and check whether it comes back to itself; if it doesn't, the constraint network is internally inconsistent. `HolonomyChecker` verifies this incrementally. |
 | **Sheaf cohomology** | Counts the connected components (H₀) and independent cycles (H₁) of a constraint graph in O(1) via the Euler characteristic — a topological way to detect emergent structure. |
 | **Ricci flow** | A curvature-smoothing process borrowed from differential geometry; here each value steps a fraction `alpha` of the way to a target, which converges for `0 < alpha < 2`. |
@@ -224,14 +224,14 @@ let (quantized, _) = manifold.snap(project_to_2d(&embedding));
 
 Measured with `cargo bench` (the criterion suite at
 `benches/core_benchmarks.rs`) on a shared 2-core 2.3 GHz Xeon; rerun it on your
-own hardware.
+own hardware. The snapping and build rows are from a later run on a 2.1 GHz Xeon.
 
 | Operation | Time |
 |---|---|
-| Single snap (density 200) | ~110 ns for `[0.6, 0.8]`; ~300 ns averaged over varied inputs |
-| SIMD batch (1024 vectors, density 200) | ~27 µs per vector |
-| Scalar batch (1024 vectors, density 200) | ~140 ns per vector |
-| Manifold build (density 200, one-time) | ~25 ms |
+| Single snap (density 200) | ~40 ns for `[0.6, 0.8]`; ~60 ns averaged over varied inputs |
+| Batch (1024 vectors, density 200) | ~50 ns per vector |
+| Manifold build (density 200, one-time) | ~2.5 ms |
+| `snap_exact` (any density) | ~400 to 650 ns, nothing to build |
 | Ternary quantize (128-D) | ~340 ns |
 | Holonomy check (cycle length 16) | ~150 ns |
 
@@ -244,8 +244,8 @@ The lattice size scales with density. These counts are exact (from
 | 200 | 64,612 | ~505 KB |
 | 500 | 404,524 | ~3.09 MB |
 
-(Raw vector memory is `state_count × 8` bytes for the `Vec<[f32; 2]>`. The
-KD-tree adds its own O(N) node storage on top.)
+(Raw vector memory is `state_count × 8` bytes for the `Vec<[f32; 2]>`. The index
+adds 16 bytes per state.)
 
 Older figures and methodology: [docs/BENCHMARKS.md](./docs/BENCHMARKS.md) (written before the table above; where they differ, trust the table).
 
@@ -253,7 +253,7 @@ Older figures and methodology: [docs/BENCHMARKS.md](./docs/BENCHMARKS.md) (writt
 
 | Type | What it is |
 |---|---|
-| `PythagoreanManifold` | Precomputed exact points + KD-tree. The main entry point. ~505 KB of points at density 200. |
+| `PythagoreanManifold` | Precomputed exact points + index by angle. The main entry point. ~505 KB of points at density 200. |
 | `Tile` | 384-byte fundamental unit (verified at compile time by a `const _: () = assert!(size_of::<Tile>() == 384)`). Holds an origin, a payload, and constraints. |
 | `ConstraintBlock` | 192 bytes of holonomy matrix, Ricci curvature, percolation probability, and gluing map (also compile-time size-checked). |
 | `PythagoreanQuantizer` | The unified quantizer across all four modes (Ternary / Polar / Turbo / Hybrid). |
@@ -266,7 +266,8 @@ Older figures and methodology: [docs/BENCHMARKS.md](./docs/BENCHMARKS.md) (writt
 ```
 src/
 ├── manifold.rs         PythagoreanManifold — triple generation, snapping
-├── kdtree.rs           KD-tree — O(log N) spatial index
+├── circle.rs           Index by angle, and snap_exact
+├── kdtree.rs           KD-tree for your own 2D points
 ├── tile.rs             Tile (384 B), Origin (64 B), ConstraintBlock (192 B)
 ├── holonomy.rs         Holonomy verification, HolonomyChecker
 ├── cohomology.rs       H₀, H¹ via Euler characteristic

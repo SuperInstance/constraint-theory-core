@@ -7,7 +7,7 @@
 //!
 //! | Module | Description |
 //! |--------|-------------|
-//! | [`manifold`] | Pythagorean snapping with O(log N) KD-tree lookup |
+//! | [`manifold`] | Pythagorean snapping, through an index by angle |
 //! | [`hidden_dimensions`] | Exact encoding via k = ⌈log₂(1/ε)⌉ formula |
 //! | [`quantizer`] | Constraint-preserving quantization (TurboQuant, BitNet, PolarQuant) |
 //! | [`holonomy`] | Consistency verification around cycles |
@@ -51,8 +51,8 @@
 //!
 //! | Operation | Complexity | Notes |
 //! |-----------|------------|-------|
-//! | Single snap | O(log N) | KD-tree lookup |
-//! | Batch snap | O(n log N) | KD-tree; the SIMD variant is O(n N) |
+//! | Single snap | near O(1) | Index by angle |
+//! | Batch snap | near O(n) | The same index |
 //! | Holonomy check | O(n²) | Spectral method |
 //! | Lattice cache | O(1) | Thread-safe |
 //!
@@ -139,6 +139,7 @@ pub mod ac3;
 pub mod backtracking;
 pub mod cache;
 pub mod cdcl;
+mod circle;
 pub mod cohomology;
 pub mod csp;
 pub mod curvature;
@@ -159,6 +160,7 @@ mod edge_case_tests;
 
 // Re-export key types
 pub use cache::{clear_global_cache, global_cache, CachedLattice, LatticeCache};
+pub use circle::{snap_exact, ExactTriple};
 pub use curvature::{ricci_flow_step, RicciFlow};
 pub use hidden_dimensions::{
     hidden_dim_count, holographic_accuracy, lift_to_hidden, precision_from_hidden_dims,
