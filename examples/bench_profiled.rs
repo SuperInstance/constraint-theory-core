@@ -18,7 +18,7 @@ fn main() {
     println!("Constraint Theory - Detailed Profiling");
     println!("========================================\n");
 
-    // Create manifold with 200 density (~1000 states)
+    // Create manifold with 200 density (64,612 states)
     let manifold = PythagoreanManifold::new(200);
     println!("Manifold states: {}", manifold.state_count());
     println!(

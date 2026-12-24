@@ -11,6 +11,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+**Snap results change.** The same input can snap to a different (nearer) point than in 0.1.1, so machines that must
+agree have to run the same version.
+
+### Fixed
+- `KDTree::build` dropped the median point of every split, so about a tenth of the lattice could never be returned and
+  `snap` did not always find the nearest point.
+- The lattice had only five of the eight reflections of each triple: `(-4/5, 3/5)`, among others, was missing. State
+  counts grow accordingly (40,384 to 64,612 at density 200). Fixed in `PythagoreanManifold` and `CachedLattice`.
+- `snap_batch_simd` chose by dot product, which `f32` cannot tell apart between near neighbours, and often disagreed
+  with `snap`. It now returns the same bits, including for zero, NaN and infinite inputs.
+- Very large finite inputs, whose squares overflow `f32`, keep their direction.
+- `max_angular_error` returned a figure far below the real worst case.
+- `FastCohomology::compute` reported H1 = 0 for a graph with a cycle but fewer edges than vertices.
+
+### Changed
+- Documentation: removed a citation of an arXiv ID that belongs to an unrelated paper, and corrected claims about
+  floating-point drift, performance and capabilities.
+
+
 ## [0.1.1] - 2026-12-23
 
 ### Fixed

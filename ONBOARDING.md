@@ -83,7 +83,7 @@ cargo run --example bench
 use constraint_theory_core::{PythagoreanManifold, snap};
 
 fn main() {
-    // Create a Pythagorean manifold with density 200 (~1000 valid states)
+    // Create a Pythagorean manifold with density 200 (64,612 valid states)
     let manifold = PythagoreanManifold::new(200);
     
     // A point near the unit circle (noisy input)
@@ -110,7 +110,7 @@ A **Pythagorean manifold** is a discrete set of points on the unit circle S¹ wh
 ```rust
 use constraint_theory_core::PythagoreanManifold;
 
-// Create a manifold with ~1000 valid Pythagorean states
+// Create a manifold with 64,612 valid Pythagorean states
 let manifold = PythagoreanManifold::new(200);
 println!("Manifold has {} exact states", manifold.state_count());
 
@@ -206,7 +206,7 @@ for (snapped, noise) in results {
 
 **Performance:** ~74 ns/op with SIMD vs ~100 ns/op for single operations.
 
-**Note:** For consensus-critical code, use `snap_batch()` (scalar path) to ensure deterministic tie-breaking across platforms.
+**Note:** `snap_batch()` and `snap_batch_simd()` return the same bits. Prefer `snap_batch()`: it uses the KD-tree and is much faster.
 
 ---
 
@@ -411,7 +411,7 @@ cargo build --release --features simd
 ### SIMD Warning
 
 ⚠️ **For consensus-critical code**, use the scalar `snap_batch()` instead of `snap_batch_simd()`:
-- SIMD may have platform-dependent tie-breaking
+- SIMD returns the same bits, but is a much slower linear search
 - Scalar path ensures identical results across all platforms
 
 ---
@@ -580,7 +580,7 @@ Solution: Use lower density (memory scales linearly)
 ```
 | Density | States | Memory |
 |---------|--------|--------|
-| 200 | ~1000 | ~80 KB |
+| 200 | 64,612 | ~505 KB |
 | 500 | ~2500 | ~200 KB |
 | 1000 | ~5000 | ~400 KB |
 
@@ -608,7 +608,6 @@ Solution: Use lower density (memory scales linearly)
 
 - [Mathematical Foundations Deep Dive](https://github.com/SuperInstance/constraint-theory-research/blob/main/MATHEMATICAL_FOUNDATIONS_DEEP_DIVE.md)
 - [Theoretical Guarantees](https://github.com/SuperInstance/constraint-theory-research/blob/main/guides/THEORETICAL_GUARANTEES.md)
-- [arXiv Paper](https://arxiv.org/abs/2503.15847)
 
 ---
 

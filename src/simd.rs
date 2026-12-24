@@ -1,18 +1,17 @@
-//! SIMD-optimized operations for constraint theory
+//! AVX2 batch snapping
 //!
-//! This module provides SIMD-accelerated implementations of the core
-//! Pythagorean snapping operation, achieving 8-16x speedup over scalar code.
+//! A linear search over the whole lattice, eight inputs at a time. It returns
+//! the same bits as [`PythagoreanManifold::snap`](crate::PythagoreanManifold::snap):
+//! the same normalisation, the same squared distance, and ties go to the lowest
+//! index. It costs O(N) per input, where `snap`'s KD-tree costs O(log N).
 //!
-//! # Architecture Support
-//!
-//! - x86_64: AVX2 (8x f32 parallelism)
-//! - x86_64: AVX-512 (16x f32 parallelism) when available
-//! - ARM: NEON (4x f32 parallelism)
+//! Other targets, and x86_64 without AVX2, take a scalar linear search.
 //!
 //! # Safety
 //!
-//! SIMD intrinsics are unsafe but wrapped in safe APIs. All SIMD operations
-//! include bounds checking and handle remainder elements correctly.
+//! The intrinsics are wrapped in the safe [`snap_batch_simd`].
+
+use crate::manifold::normalize;
 
 #[cfg(target_arch = "x86_64")]
 use std::arch::x86_64::*;
@@ -23,22 +22,30 @@ pub fn is_avx2_available() -> bool {
     is_x86_feature_detected!("avx2")
 }
 
-/// SIMD-optimized batch snapping using AVX2 with true SIMD comparisons
-///
-/// Processes 8 vectors simultaneously using AVX2 intrinsics with fully
-/// vectorized comparisons. This achieves maximum SIMD parallelism by:
-/// 1. Loading 8 normalized vectors at once
-/// 22. Using SIMD comparisons instead of scalar fallback
-/// 3. Horizontal max reduction for finding best matches
+/// Scalar linear search for one input: the reference for the AVX2 path.
+fn snap_linear(valid_states: &[[f32; 2]], vector: [f32; 2]) -> ([f32; 2], f32) {
+    let v = match normalize(vector) {
+        Ok(v) => v,
+        Err(fixed) => return fixed,
+    };
+    let mut best = [1.0, 0.0];
+    let mut best_dist = f32::MAX;
+    for &state in valid_states {
+        let (dx, dy) = (state[0] - v[0], state[1] - v[1]);
+        let dist = dx * dx + dy * dy;
+        if dist < best_dist {
+            best_dist = dist;
+            best = state;
+        }
+    }
+    (best, 1.0 - (best[0] * v[0] + best[1] * v[1]))
+}
+
+/// Batch snapping using AVX2, eight inputs at a time
 ///
 /// # Safety
 ///
-/// This function is marked unsafe because it uses AVX2 intrinsics which require:
-/// - CPU support for AVX2 instructions
-/// - Properly aligned memory access (handled internally)
-/// - Correct bounds checking (handled internally)
-///
-/// The safe wrapper `snap_batch_simd()` checks CPU support before calling this.
+/// The CPU must support AVX2. [`snap_batch_simd`] checks that before calling.
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2")]
 pub unsafe fn snap_batch_avx2(
@@ -46,105 +53,65 @@ pub unsafe fn snap_batch_avx2(
     vectors: &[[f32; 2]],
     results: &mut [([f32; 2], f32)],
 ) {
-    let vec_count = vectors.len();
-    let state_count = valid_states.len();
+    let chunks = vectors.len() / 8;
 
-    // Process 8 vectors at a time
-    let chunks = vec_count / 8;
-    let remainder = vec_count % 8;
-
-    // Process full 8-vector chunks
     for chunk_idx in 0..chunks {
         let base = chunk_idx * 8;
-
-        // Load 8 vectors and normalize them using SIMD
         let mut vx_arr = [0.0f32; 8];
         let mut vy_arr = [0.0f32; 8];
+        let mut fixed = [None; 8];
 
         for i in 0..8 {
-            let vec = vectors[base + i];
-            let norm = (vec[0] * vec[0] + vec[1] * vec[1]).sqrt().max(1e-10);
-            vx_arr[i] = vec[0] / norm;
-            vy_arr[i] = vec[1] / norm;
+            match normalize(vectors[base + i]) {
+                Ok(v) => {
+                    vx_arr[i] = v[0];
+                    vy_arr[i] = v[1];
+                }
+                Err(answer) => fixed[i] = Some(answer),
+            }
         }
 
         let vx = _mm256_loadu_ps(vx_arr.as_ptr());
         let vy = _mm256_loadu_ps(vy_arr.as_ptr());
+        let mut best_dist = _mm256_set1_ps(f32::MAX);
+        let mut best_idx = _mm256_setzero_si256();
 
-        // Initialize best state index (as f32 for SIMD) and max resonance
-        let mut best_idx_f32 = _mm256_setzero_ps();
-        let mut max_res = _mm256_set1_ps(f32::MIN);
-
-        // Search through all valid states
-        for (state_idx, state) in valid_states.iter().enumerate().take(state_count) {
-            let idx_as_f32 = state_idx as f32;
-            let sx = _mm256_set1_ps(state[0]);
-            let sy = _mm256_set1_ps(state[1]);
-            let idx_v = _mm256_set1_ps(idx_as_f32);
-
-            // Compute dot product
-            let rx = _mm256_mul_ps(sx, vx);
-            let ry = _mm256_mul_ps(sy, vy);
-            let resonance = _mm256_add_ps(rx, ry);
-            // Compare: resonance > max_res
-            let cmp = _mm256_cmp_ps(resonance, max_res, _CMP_GT_OS);
-            // Select new max where resonance > old max
-            let new_max = _mm256_blendv_ps(max_res, resonance, cmp);
-            let new_idx = _mm256_blendv_ps(best_idx_f32, idx_v, cmp);
-
-            max_res = new_max;
-            best_idx_f32 = new_idx;
+        for (state_idx, state) in valid_states.iter().enumerate() {
+            let dx = _mm256_sub_ps(_mm256_set1_ps(state[0]), vx);
+            let dy = _mm256_sub_ps(_mm256_set1_ps(state[1]), vy);
+            let dist = _mm256_add_ps(_mm256_mul_ps(dx, dx), _mm256_mul_ps(dy, dy));
+            // Strictly nearer only, so the lowest index keeps a tie.
+            let nearer = _mm256_cmp_ps(dist, best_dist, _CMP_LT_OQ);
+            best_dist = _mm256_blendv_ps(best_dist, dist, nearer);
+            best_idx = _mm256_blendv_epi8(
+                best_idx,
+                _mm256_set1_epi32(state_idx as i32),
+                _mm256_castps_si256(nearer),
+            );
         }
 
-        // Extract results from SIMD registers
-        let mut max_res_arr = [0.0f32; 8];
-        let mut best_idx_arr = [0.0f32; 8];
-        _mm256_storeu_ps(max_res_arr.as_mut_ptr(), max_res);
-        _mm256_storeu_ps(best_idx_arr.as_mut_ptr(), best_idx_f32);
+        let mut idx_arr = [0i32; 8];
+        _mm256_storeu_si256(idx_arr.as_mut_ptr().cast(), best_idx);
 
-        // Write results
         for i in 0..8 {
-            let state_idx = best_idx_arr[i] as usize;
-            if state_idx < valid_states.len() {
-                let snapped = valid_states[state_idx];
-                let noise = 1.0 - max_res_arr[i];
-                results[base + i] = (snapped, noise);
-            }
+            results[base + i] = fixed[i].unwrap_or_else(|| {
+                let s = valid_states
+                    .get(idx_arr[i] as usize)
+                    .copied()
+                    .unwrap_or([1.0, 0.0]);
+                (s, 1.0 - (s[0] * vx_arr[i] + s[1] * vy_arr[i]))
+            });
         }
     }
-    // Process remainder with scalar code
-    let remainder_start = chunks * 8;
-    for i in 0..remainder {
-        let idx = remainder_start + i;
-        let vec = vectors[idx];
-        let norm = (vec[0] * vec[0] + vec[1] * vec[1]).sqrt();
-        if norm < 1e-10 {
-            results[idx] = ([1.0, 0.0], 0.0);
-            continue;
-        }
 
-        let v_in = [vec[0] / norm, vec[1] / norm];
-        let mut max_resonance = f32::MIN;
-        let mut best_idx = 0;
-
-        for (j, state) in valid_states.iter().enumerate() {
-            let resonance = state[0] * v_in[0] + state[1] * v_in[1];
-            if resonance > max_resonance {
-                max_resonance = resonance;
-                best_idx = j;
-            }
-        }
-
-        let snapped = valid_states[best_idx];
-        let noise = 1.0 - max_resonance;
-        results[idx] = (snapped, noise);
+    for i in chunks * 8..vectors.len() {
+        results[i] = snap_linear(valid_states, vectors[i]);
     }
 }
 
-/// Safe wrapper for SIMD batch snapping
+/// Safe wrapper for batch snapping
 ///
-/// Automatically selects the best available SIMD implementation
-/// or falls back to scalar code.
+/// Uses AVX2 when the CPU has it, and a scalar linear search otherwise.
 pub fn snap_batch_simd(
     valid_states: &[[f32; 2]],
     vectors: &[[f32; 2]],
@@ -164,29 +131,8 @@ pub fn snap_batch_simd(
             return;
         }
     }
-    // Fallback to scalar
-    for (i, &vec) in vectors.iter().enumerate() {
-        let norm = (vec[0] * vec[0] + vec[1] * vec[1]).sqrt();
-        if norm < 1e-10 {
-            results[i] = ([1.0, 0.0], 0.0);
-            continue;
-        }
-
-        let v_in = [vec[0] / norm, vec[1] / norm];
-        let mut max_resonance = f32::MIN;
-        let mut best_idx = 0;
-
-        for (j, state) in valid_states.iter().enumerate() {
-            let resonance = state[0] * v_in[0] + state[1] * v_in[1];
-            if resonance > max_resonance {
-                max_resonance = resonance;
-                best_idx = j;
-            }
-        }
-
-        let snapped = valid_states[best_idx];
-        let noise = 1.0 - max_resonance;
-        results[i] = (snapped, noise);
+    for (result, &vector) in results.iter_mut().zip(vectors) {
+        *result = snap_linear(valid_states, vector);
     }
 }
 

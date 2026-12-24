@@ -7,10 +7,10 @@
   
   "capabilities": {
     "dimensions": [2],
-    "state_count_approx": 1000,
+    "state_count_approx": 64612,
     "precision": "discrete",
     "performance_ns": 100,
-    "determinism": "guaranteed",
+    "determinism": "same bits on IEEE 754 targets (snap paths only)",
     "thread_safe": true
   },
   
@@ -36,8 +36,8 @@
     "snap_batch_simd": {
       "input": {"vectors": "&[[f32; 2]]"},
       "output": {"results": "Vec<([f32; 2], f32)>"},
-      "complexity": "O(n log n)",
-      "warning": "AVX2 SIMD - may have platform-dependent behavior for consensus"
+      "complexity": "O(inputs * states)",
+      "warning": "Same results as snap, but a linear search: much slower"
     }
   },
   
@@ -92,7 +92,7 @@
   "safety": {
     "consensus_critical": true,
     "scalar_path_recommended": true,
-    "simd_path_warning": "May have platform-dependent FP behavior"
+    "simd_path_warning": "Bit-identical to the scalar path, but much slower"
   },
   
   "metadata": {
@@ -100,6 +100,6 @@
     "language": "Rust",
     "dependencies": 0,
     "ci_tested": true,
-    "test_count": 82
+    "test_count": 275
   }
 }

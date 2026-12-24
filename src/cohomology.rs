@@ -51,11 +51,8 @@ impl FastCohomology {
     pub fn compute(n_vertices: usize, n_edges: usize, n_components: usize) -> CohomologyResult {
         let h0_dim = n_components;
 
-        let h1_dim = if n_edges >= n_vertices {
-            n_edges - n_vertices + n_components
-        } else {
-            0
-        };
+        // Euler characteristic: H1 = E - V + H0.
+        let h1_dim = (n_edges + n_components).saturating_sub(n_vertices);
 
         CohomologyResult {
             h0_dim,
@@ -75,5 +72,11 @@ mod tests {
         let result = FastCohomology::compute(10, 15, 1);
         assert_eq!(result.h0_dim, 1);
         assert_eq!(result.h1_dim, 6);
+    }
+
+    #[test]
+    fn cycle_beside_isolated_vertices() {
+        // A triangle and two lone vertices: one cycle, fewer edges than vertices.
+        assert_eq!(FastCohomology::compute(5, 3, 3).h1_dim, 1);
     }
 }

@@ -26,11 +26,10 @@ You have felt floating-point drift even if you've never called it that.
 A spreadsheet that totals a column of cents and shows a phantom `0.00000001` in
 the balance cell. A leaderboard where two players tie for first because their
 browsers each computed `0.1 + 0.2` and got `0.30000000000000004` instead of
-`0.3`. A multiplayer game where, after a few minutes of identical inputs, the
-two consoles show an object in measurably different positions — not because
-either machine is wrong, but because each took a slightly different path
-through the same sequence of multiplies and adds, and the tiny rounding
-differences compounded across a hundred thousand frames.
+`0.3`. A simulation that, after a hundred thousand frames of clean, identical
+inputs, holds a direction that is no longer quite the length it started at —
+not because anything is broken, but because every multiply and add rounds, and
+the tiny rounding differences compounded.
 
 That last one is the real disease, and here is what it looks like when you
 isolate it:
@@ -42,7 +41,7 @@ let mut vx = 3.0_f64 / 5.0;
 let mut vy = 4.0_f64 / 5.0;            // starts at length exactly 1.0
 
 // Rotate it by another clean 3-4-5 direction, 100,000 times —
-// i.e. ~16 minutes of frames at 60 fps, with identical inputs.
+// i.e. ~28 minutes of frames at 60 fps.
 let (c, s) = (0.6_f64, 0.8_f64);
 for _ in 0..100_000 {
     let nx = vx * c - vy * s;
@@ -55,13 +54,17 @@ println!("{:.16}", mag);               // -> 1.0000000000023512
 println!("{}", mag == 1.0);            // -> false
 ```
 
-Run that loop on two machines and they will disagree about where the object
-is. Not because of a bug in anyone's code — because of IEEE 754, the standard
-that defines how computers do floating-point arithmetic. Every individual
-operation there is the *correctly rounded* nearest representable float; "a
-little off in one operation" and "a little off, compounded a hundred thousand
-times" are different stories. By the end, `==` no longer means what you wanted
-it to mean, and two deterministic simulations have quietly diverged.
+Run that loop on two ordinary machines and they will print the same wrong
+number. Rust [rounds `+ - * /` and `sqrt` exactly as IEEE 754 says](https://rust-lang.github.io/rfcs/3514-float-semantics.html),
+so this is error, not disagreement. It is still error: the length you started
+with is gone, and `==` no longer means what you wanted it to mean.
+
+Machines *do* start to disagree once something less strict gets into the loop:
+`sin`, `cos` or `atan2` from a different maths library, a compiler that fuses a
+multiply and an add or runs in fast-math mode, the "same" simulation written in
+another language or run through a JIT, or an unusual target (32-bit x86
+without SSE2, for one). Then the two consoles show the object in different
+places, and two deterministic simulations have quietly diverged.
 
 **Constraint Theory's answer:** stop representing the direction as a float at
 all. Represent it as three whole numbers — a **Pythagorean triple**: three
@@ -77,8 +80,8 @@ ones up to a resolution you choose, indexes them in a **KD-tree** (a way of
 organizing points in space so that "find the nearest one" visits only a
 handful of candidates instead of checking every single point — the difference
 between O(log N) and O(N) per lookup), and snaps any input vector to its
-nearest exact neighbor. Snap once, and the result is reproducible on every
-machine, every platform, every compile.
+nearest exact neighbor. The snap uses only `+ - * /`, `sqrt` and comparisons,
+so the same input gives the same bits on any target that follows IEEE 754.
 
 That is the whole idea. The rest of this document is the details.
 
@@ -93,8 +96,9 @@ This is not arbitrary-precision arithmetic (which chases perfect accuracy at
 unbounded cost). It is a *finite lattice* of exact points: a fixed, enumerable
 set chosen once at build time, indexed for fast lookup. You trade a sliver of
 angular resolution (you can only land on a point that exists in the lattice)
-for an absolute guarantee that the point you land on is defined by whole
-numbers and is therefore identical everywhere.
+for the guarantee that the point you land on is defined by whole numbers. In
+your program it arrives as two `f32`s, each the closest float to `a/c` and
+`b/c`: the same two on every machine, though not the fractions themselves.
 
 ### The mechanism in one paragraph
 
@@ -104,16 +108,19 @@ from two integers `m > n > 0`: `(m²−n², 2mn, m²+n²)`. Plugging in `m=2, n=
 gives `(3, 4, 5)`; `m=3, n=2` gives `(5, 12, 13)`; `m=4, n=1` gives `(15, 8, 17)`.
 Normalize each to `(a/c, b/c)` and you get an exact rational point on the unit
 circle. There are infinitely many triples, but only finitely many below any
-chosen `m`. This crate enumerates them once, reflects them across all four
-quadrants of the circle, hands the result to a **KD-tree**, and answers "what's
-the nearest exact point to this input?" in O(log N). The snap is deterministic,
-platform-independent, and exact.
+chosen `m`. This crate enumerates them once, reflects them into all eight
+octants of the circle, hands the result to a **KD-tree**, and answers "what's
+the nearest exact point to this input?" in O(log N). "Nearest" is judged in
+`f32`, and ties go to the point generated first.
 
 ## Install
 
 ```bash
 cargo add constraint-theory-core
 ```
+
+The published 0.1.1 has snapping faults that are fixed on `main` but not yet
+released; see [Limitations](#limitations-honest-ones).
 
 Zero runtime dependencies (`[dependencies]` in `Cargo.toml` is empty; `rand`
 and `criterion` are dev-dependencies used only by tests and benchmarks). The
@@ -129,7 +136,7 @@ other module is plain safe Rust. Published on [crates.io](https://crates.io/crat
 use constraint_theory_core::{PythagoreanManifold, snap};
 
 fn main() {
-    // density 200 -> 40,384 exact states across the unit circle, ~315 KB.
+    // density 200 -> 64,612 exact states across the unit circle, ~505 KB.
     let manifold = PythagoreanManifold::new(200);
 
     // Two slightly different readings of "the same" direction — sensor noise,
@@ -151,28 +158,34 @@ arriving from two different places, collapse to the *same* exact point because
 that point's identity is the integer triple `(3, 4, 5)`, not a float
 computation that could round differently elsewhere.
 
+One limit: inputs that are close are *usually* snapped to one point, not always.
+Two readings on either side of the boundary between two points get two answers.
+Identical inputs always get one.
+
 ```bash
-cargo test    # 267 tests pass (2 ignored); see the Quality section for the breakdown
+git clone https://github.com/SuperInstance/constraint-theory-core
+cd constraint-theory-core
+cargo test    # 275 tests pass (2 ignored); see the Quality section for the breakdown
 ```
 
 ## What it's good for
 
 **Deterministic multiplayer / lockstep simulation** — the same joystick input
-produces the same direction on every client, every frame, with no
-floating-point divergence. This is the use case the rotation-drift example
-above was about: without exact snapping, two clients running the "same"
-simulation drift apart over time and desync.
+produces the same direction on every client, every frame. This is the use case
+the rotation-drift example above was about: keep the direction on the lattice
+and there is nothing to accumulate, and nothing for two clients to disagree
+over. (What you then do with it in floating point is yours to keep strict.)
 
 ```rust
 fn process_input(&mut self, joystick: [f32; 2]) {
     let (direction, noise) = self.manifold.snap(joystick);
     self.velocity = [direction[0] * SPEED, direction[1] * SPEED];
-    // `direction` is identical on every machine. Always.
+    // Same `joystick` bits in, same `direction` bits out.
 }
 ```
 
 **Robotics** — repeatability. The same target direction produces the same
-motion, down to the bit, across power cycles and across different controller
+command, down to the bit, across power cycles and across different controller
 hardware. Useful when two arms must agree on where "forward" is, or when a
 telemetry log must replay identically.
 
@@ -186,8 +199,8 @@ fn move_arm(&mut self, target: [f32; 2]) {
 ```
 
 **ML direction quantization** — reproducible training and inference. The same
-embedding projected to 2D produces the same snapped token, every run, so a
-model's behavior is bit-for-bit reproducible across machines and restarts.
+2D projection produces the same snapped token, every run. The snap cannot make
+the projection itself reproducible: that has to be bit-for-bit already.
 
 ```rust
 let (quantized, _) = manifold.snap(project_to_2d(&embedding));
@@ -199,48 +212,49 @@ let (quantized, _) = manifold.snap(project_to_2d(&embedding));
 | Feature | What it does |
 |---|---|
 | **Exact snapping** | Map any 2D vector to the nearest Pythagorean rational. O(log N) per lookup. |
-| **KD-tree spatial index** | O(N log N) to build once, O(log N) to query, with deterministic tie-breaking so every machine agrees. |
-| **SIMD batch** | Process 8 × f32 at once on AVX2, auto-detected at runtime. Note: the SIMD path may tie-break differently from the scalar path — use the scalar `snap_batch` for consensus-critical code. |
+| **KD-tree spatial index** | Built once; O(log N) to query on average. Ties go to the lowest index, so every machine agrees. |
+| **SIMD batch** | 8 × f32 at once on AVX2, auto-detected at runtime, returning the same bits as the scalar path. It searches the whole lattice, so it is far **slower** than the KD-tree (see Benchmarks). |
 | **Holonomy verification** | *Holonomy* is what happens when you carry a direction around a closed loop of constraints and check whether it comes back to itself; if it doesn't, the constraint network is internally inconsistent. `HolonomyChecker` verifies this incrementally. |
 | **Sheaf cohomology** | Counts the connected components (H₀) and independent cycles (H₁) of a constraint graph in O(1) via the Euler characteristic — a topological way to detect emergent structure. |
-| **Ricci flow** | A curvature-smoothing process borrowed from differential geometry; here used to evolve a manifold toward a flatter, more consistent state. Convergence is guaranteed. |
-| **Laman rigidity** | Laman's theorem characterizes which bar-and-joint frameworks hold their shape (a "rigid" graph vs. a "floppy" one); `FastPercolation` checks this in O(V²). |
-| **Quantization** | `PythagoreanQuantizer` with four modes: Ternary `{−1, 0, 1}` (BitNet-style, for LLM weights), Polar (exact unit norm, for embeddings), Turbo (near-optimal distortion, for vector DBs), and Hybrid (auto-select). |
-| **Hidden dimensions** | Lift a 2D point into Rⁿ⁺ᵏ to encode constraints exactly; the number of extra dimensions needed for precision ε is `k = ⌈log₂(1/ε)⌉`. |
+| **Ricci flow** | A curvature-smoothing process borrowed from differential geometry; here each value steps a fraction `alpha` of the way to a target, which converges for `0 < alpha < 2`. |
+| **Laman rigidity** | Laman's theorem characterizes which bar-and-joint frameworks hold their shape (a "rigid" graph vs. a "floppy" one). `FastPercolation` checks only the edge count (at least 2V−3) and connectivity, not Laman's subgraph condition. |
+| **Quantization** | `PythagoreanQuantizer` with four modes: Ternary `{−1, 0, 1}` (BitNet-style, for LLM weights), Polar (unit norm to rounding, for embeddings), Turbo (uniform levels, for vector DBs), and Hybrid (auto-select). Polar calls `atan2`, `sin` and `cos`, so it is **not** bit-reproducible across maths libraries. |
+| **Hidden dimensions** | Lift a 2D point into Rⁿ⁺ᵏ to encode constraints; the number of extra dimensions needed for precision ε is `k = ⌈log₂(1/ε)⌉`. |
 
 ## Benchmarks
 
-The numbers below are order-of-magnitude figures recorded in `docs/BENCHMARKS.md`
-on the reference machine; rerun `cargo bench` on your own hardware for current
-numbers (the benchmark suite is a criterion bench at `benches/core_benchmarks.rs`).
+Measured with `cargo bench` (the criterion suite at
+`benches/core_benchmarks.rs`) on a shared 2-core 2.3 GHz Xeon; rerun it on your
+own hardware.
 
 | Operation | Time |
 |---|---|
-| Single snap (density 200) | ~100 ns |
-| SIMD batch (1000 vectors) | ~74 ns/op |
-| Manifold build (density 200, one-time) | ~2.8 ms |
-| Ternary quantize (128-D) | ~50 ns |
-| Holonomy check (cycle length 16) | ~300 ns |
+| Single snap (density 200) | ~110 ns for `[0.6, 0.8]`; ~300 ns averaged over varied inputs |
+| SIMD batch (1024 vectors, density 200) | ~27 µs per vector |
+| Scalar batch (1024 vectors, density 200) | ~140 ns per vector |
+| Manifold build (density 200, one-time) | ~25 ms |
+| Ternary quantize (128-D) | ~340 ns |
+| Holonomy check (cycle length 16) | ~150 ns |
 
-The lattice size scales with density. These counts are exact at HEAD (verified
-by `manifold.state_count()`, not estimated):
+The lattice size scales with density. These counts are exact (from
+`manifold.state_count()`, not estimated):
 
 | Density | Exact states | Raw state vector memory |
 |---|---|---|
-| 50 | 2,494 | ~19 KB |
-| 200 | 40,384 | ~315 KB |
-| 500 | 252,829 | ~1.93 MB |
+| 50 | 3,988 | ~31 KB |
+| 200 | 64,612 | ~505 KB |
+| 500 | 404,524 | ~3.09 MB |
 
 (Raw vector memory is `state_count × 8` bytes for the `Vec<[f32; 2]>`. The
 KD-tree adds its own O(N) node storage on top.)
 
-Full benchmarks and methodology: [docs/BENCHMARKS.md](./docs/BENCHMARKS.md).
+Older figures and methodology: [docs/BENCHMARKS.md](./docs/BENCHMARKS.md) (written before the table above; where they differ, trust the table).
 
 ## Core types
 
 | Type | What it is |
 |---|---|
-| `PythagoreanManifold` | Precomputed exact points + KD-tree. The main entry point. ~315 KB at density 200. |
+| `PythagoreanManifold` | Precomputed exact points + KD-tree. The main entry point. ~505 KB of points at density 200. |
 | `Tile` | 384-byte fundamental unit (verified at compile time by a `const _: () = assert!(size_of::<Tile>() == 384)`). Holds an origin, a payload, and constraints. |
 | `ConstraintBlock` | 192 bytes of holonomy matrix, Ricci curvature, percolation probability, and gluing map (also compile-time size-checked). |
 | `PythagoreanQuantizer` | The unified quantizer across all four modes (Ternary / Polar / Turbo / Hybrid). |
@@ -304,29 +318,33 @@ triple `(3, 4, 5)`, and `3² + 4² = 5² = 25` holds exactly in integer
 arithmetic on every processor ever manufactured. The float is a label; the
 triple is the fact.
 
+(The API hands you the label. If you need the integers, keep your own table of
+triples.)
+
 ## Limitations (honest ones)
 
 | Limitation | Why | Impact |
 |---|---|---|
 | **2D only** | Pythagorean triples live on the unit circle, which is a 2D object. | Not directly suitable for 3D; you'd project to 2D first or use a per-axis scheme. |
-| **Finite lattice** | You can only land on a point the manifold precomputed. | At density 200 the ~40k states give ~0.009° average angular resolution. Higher density = finer resolution, more memory (see table above). |
+| **Finite lattice** | You can only land on a point the manifold precomputed. | At density 200 the ~65k states are ~0.006° apart on average, but the gaps next to the axes are much wider: the worst-case error is ~0.14° (`max_angular_error`). Higher density = finer resolution, more memory (see table above). |
 | **Quantization noise** | Snapping moves the input to the nearest lattice point; the input is rarely *on* a point. | Always check the returned `noise` value; if it's high, your input sat between lattice points and the snap may not mean what you want. |
-| **SIMD / scalar tie-breaking can differ** | The AVX2 batch path may break ties differently from the scalar path. | For consensus-critical code, use the scalar `snap_batch`, not `snap_batch_simd`. |
+| **SIMD batch is a linear search** | `snap_batch_simd` compares each input with every point. | It agrees with the scalar path bit for bit, but use `snap_batch` unless your lattice is very small. |
+| **Only the snap is bit-reproducible** | Polar quantization and the holonomy rotation helpers call `sin`, `cos` or `atan2`. | Their last bits can differ between platforms. |
+| **0.1.1 snaps differently** | 0.1.1 could not reach about a tenth of its lattice, was missing three of the eight reflections, and its SIMD path often disagreed with the scalar one. | Fixed but not yet published: see [CHANGELOG.md](CHANGELOG.md). Don't mix the two versions between machines that must agree. |
 
 ## Quality
 
 | Metric | Value |
 |---|---|
-| Tests | 267 passing, 2 ignored (136 unit + 30 integration + 54 module-coverage + 5 solver-soundness + 42 doc-tests, as reported by `cargo test`'s five sections — rerun to verify) |
+| Tests | 275 passing, 2 ignored (137 unit + 30 integration + 54 module-coverage + 7 snap-determinism + 5 solver-soundness + 42 doc-tests, as reported by `cargo test`'s six sections — rerun to verify) |
 | Dependencies | Zero runtime dependencies |
 | `unsafe` | Confined to `src/simd.rs` (AVX2 intrinsics), behind a safe public wrapper. Every other module is safe Rust. |
 | Lints | `#![deny(missing_docs)]`, `#![warn(clippy::all)]` at the crate root |
-| CI | GitHub Actions on Linux (stable + beta Rust); runs build, test, clippy, fmt check on every push and PR to `main` |
+| CI | GitHub Actions on Linux x86-64 (stable + beta Rust); runs build, test, clippy, fmt check on every push and PR to `main` |
 | Property tests | Edge cases covered in `src/edge_case_tests.rs` |
 
 ## Research
 
-- [arXiv:2503.15847](https://arxiv.org/abs/2503.15847) — Constraint Theory: Deterministic Manifold Snapping via Pythagorean Geometry
 - [Mathematical Foundations (45 pages)](https://github.com/SuperInstance/constraint-theory-research/blob/main/MATHEMATICAL_FOUNDATIONS_DEEP_DIVE.md)
 - [Theoretical Guarantees](https://github.com/SuperInstance/constraint-theory-research/blob/main/guides/THEORETICAL_GUARANTEES.md)
 - [Proofs and errata → constraint-theory-math](https://github.com/SuperInstance/constraint-theory-math)
@@ -335,7 +353,7 @@ triple is the fact.
 
 | Repo | What it is |
 |---|---|
-| **[constraint-theory-core](https://github.com/SuperInstance/constraint-theory-core)** | This crate. Rust, zero deps, 267 tests. |
+| **[constraint-theory-core](https://github.com/SuperInstance/constraint-theory-core)** | This crate. Rust, zero deps, 275 tests. |
 | **[constraint-theory-python](https://github.com/SuperInstance/constraint-theory-python)** | Python bindings. NumPy + PyTorch. |
 | **[constraint-theory-web](https://github.com/SuperInstance/constraint-theory-web)** | 50 interactive demos. |
 | **[constraint-theory-math](https://github.com/SuperInstance/constraint-theory-math)** | Proofs, sheaf cohomology, errata. |
