@@ -11,6 +11,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+Snap results do not change: every lookup returns the same bits as 0.2.0.
+
+### Added
+- `snap_exact` and `ExactTriple`: the nearest Pythagorean point as whole numbers, at any density, without a lattice.
+
+### Changed
+- `PythagoreanManifold` finds points by their angle instead of through a KD-tree. Snapping is about 3 to 5 times faster
+  and building about 8 times faster.
+- `snap_batch_simd` and `snap_batch_simd_into` use the index instead of comparing every point.
+
 ## [0.2.0] - 2026-12-24
 
 **Snap results change.** The same input can snap to a different (nearer) point than in 0.1.1, so machines that must
