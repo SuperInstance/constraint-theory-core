@@ -44,10 +44,12 @@
 //! ## Quantization Modes
 //!
 //! The `PythagoreanQuantizer` supports multiple quantization modes:
-//! - **Ternary (BitNet)**: {-1, 0, 1} for LLM weights, 16x memory reduction
-//! - **Polar (PolarQuant)**: Exact unit norm preservation for embeddings
-//! - **Turbo (TurboQuant)**: Near-optimal distortion for vector databases
+//! - **Ternary**: codes -1, 0, 1 and one scale, by the rounding rule of BitNet b1.58
+//! - **Polar**: rounded angles; the result has length 1 and the input's length is the scale
+//! - **Turbo**: evenly spaced levels from the least value to the greatest
 //! - **Hybrid**: Auto-select mode based on input characteristics
+//!
+//! None of these is the published method it is named after: see [`quantizer`].
 //!
 //! # Performance
 //!
