@@ -45,6 +45,21 @@ jobs:
           ./test_fixed tests/data/fixed.csv
           cc -std=c99 -O2 -Wall -Wextra -Werror -pedantic -o heading c/heading.c
           test "$(./heading)" = b48e99d070ffc723
+      # Every line of addresses, centres, corners and neighbours, from
+      # golden.h and from Rust. The sum says both machines got the same ones.
+      - name: Cells, C against Rust
+        run: |
+          cargo run --release --example golden_table > rust.txt
+          test "$(wc -l < rust.txt)" -ge 20000
+          echo "5a03e062b21b8c94a6239be36894d5fb5ff9b0569ceaed92104a074351975c03  rust.txt" | sha256sum -c
+          strict="-std=c99 -Wall -Wextra -Werror -pedantic"
+          check="-O1 -fsanitize=address,undefined -fno-sanitize-recover"
+          for way in "cc $check" "cc $check -DGD_WHOLE_ONLY" "cc -std=gnu11 -O3 -march=native -ffp-contract=fast" "clang -O2 -ffp-contract=fast"; do
+            compiler=${way%% *}
+            $compiler $strict ${way#* } -o golden_table c/golden_table.c
+            ./golden_table > c.txt
+            cmp rust.txt c.txt
+          done
 
   small-machines:
     runs-on: ubuntu-latest
@@ -65,6 +80,24 @@ jobs:
           arm-linux-gnueabi-gcc -std=c99 -O2 -static -Wall -Wextra -Werror -o heading32 c/heading.c
           qemu-arm ./test32 tests/data/fixed.csv
           test "$(qemu-arm ./heading32)" = b48e99d070ffc723
+      - name: Cells on a 32-bit ARM, emulated
+        run: |
+          cargo run --release --example golden_table > rust.txt
+          for way in -UGD_WHOLE_ONLY -DGD_WHOLE_ONLY; do
+            arm-linux-gnueabi-gcc -std=c99 -O2 -static -Wall -Wextra -Werror $way -o table32 c/golden_table.c
+            qemu-arm ./table32 > c.txt
+            cmp rust.txt c.txt
+          done
+      - name: golden.h for Cortex-M, with no maths library
+        run: |
+          sudo apt-get install -y gcc-arm-none-eabi libnewlib-arm-none-eabi
+          strict="-std=c99 -O2 -Wall -Wextra -Werror -pedantic -mthumb"
+          for cpu in "-mcpu=cortex-m0plus" "-mcpu=cortex-m4 -mfpu=fpv4-sp-d16 -mfloat-abi=hard"; do
+            arm-none-eabi-gcc $strict $cpu -c -o golden.o c/golden_small.c
+            if arm-none-eabi-nm -u golden.o | grep -w -e sqrt -e malloc; then exit 1; fi
+            arm-none-eabi-gcc $strict $cpu -DADDRESSES_ONLY -DGD_WHOLE_ONLY -c -o golden.o c/golden_small.c
+            if arm-none-eabi-nm -u golden.o | grep -e __aeabi_d -e __aeabi_f -e __aeabi_l2 -e __aeabi_ui2 -e __aeabi_i2; then exit 1; fi
+          done
 
   oldest-rust:
     runs-on: ubuntu-latest

@@ -186,7 +186,8 @@ impl<const F: u32> Fix<F> {
         Self(clamp(shift_round(self.0 as i64 * other.0 as i64, G)))
     }
 
-    /// No less than `low` and no more than `high`.
+    /// No less than `low` and no more than `high`. If `low` is the larger of the
+    /// two, the answer is one of them, but do not count on which.
     pub const fn between(self, low: Self, high: Self) -> Self {
         if self.0 < low.0 {
             low
