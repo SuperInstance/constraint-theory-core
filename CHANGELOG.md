@@ -19,6 +19,11 @@ Snap results do not change: every lookup returns the same bits as 0.2.0.
   differ by 1.27 at most. `TurnCode` writes a rotation in 12 to 32 bits, with a worst error of 0.108 degrees at 32.
   `Golden` is exact arithmetic with a + b phi, and `turns` the sixty rotations of the icosahedron. See `docs/GOLDEN.md`.
 - `examples/golden_speed.rs` times the `golden` module.
+- `fixed`, whole numbers for control loops, with the same bits on every machine. `Fix` rounds each result once or says
+  that it does not fit, `Angle` wraps round and needs no maths library, `Leap` runs a motion backwards to the exact
+  start, and `Ledger` says whether a chain of exact rotations closes, without a tolerance. The rule is
+  `docs/NUMBER-FORMAT.md`, with a table to check other versions, and `c/fixed.h` is one in C. See `docs/FIXED.md` for
+  what it is not good for.
 
 ### Changed
 - `PythagoreanManifold` finds points by their angle instead of through a KD-tree. Snapping is about 3 to 5 times faster

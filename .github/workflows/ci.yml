@@ -26,3 +26,49 @@ jobs:
         run: cargo clippy -- -A clippy::empty_line_after_doc_comments
       - name: Format check
         run: cargo fmt --check
+
+  # The same bits on another kind of processor, in another language, and on a
+  # machine of 32 bits.
+  same-bits:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test --release --test fixed --test golden --test snap_determinism
+      - run: python3 tools/fixed.py
+      - name: C
+        run: |
+          cc -std=c99 -Wall -Wextra -Werror -pedantic -fsanitize=undefined -fno-sanitize-recover -o test_fixed c/test_fixed.c
+          ./test_fixed tests/data/fixed.csv
+          cc -std=c99 -O2 -Wall -Wextra -Werror -pedantic -o heading c/heading.c
+          test "$(./heading)" = b48e99d070ffc723
+
+  small-machines:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: thumbv7em-none-eabihf, thumbv6m-none-eabi
+      - name: Rust with core alone
+        run: |
+          for t in thumbv7em-none-eabihf thumbv6m-none-eabi; do
+            rustc --edition 2021 -O --crate-type lib tests/bare/lib.rs --target $t -o bare-$t.rlib
+          done
+      - name: C on a 32-bit ARM, emulated
+        run: |
+          sudo apt-get update && sudo apt-get install -y gcc-arm-linux-gnueabi libc6-dev-armel-cross qemu-user
+          arm-linux-gnueabi-gcc -std=c99 -O2 -static -Wall -Wextra -Werror -o test32 c/test_fixed.c
+          arm-linux-gnueabi-gcc -std=c99 -O2 -static -Wall -Wextra -Werror -o heading32 c/heading.c
+          qemu-arm ./test32 tests/data/fixed.csv
+          test "$(qemu-arm ./heading32)" = b48e99d070ffc723
+
+  oldest-rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.75
+      - run: cargo build --lib

@@ -10,6 +10,7 @@
 //! | [`manifold`] | Pythagorean snapping, through an index by angle |
 //! | [`hidden_dimensions`] | Exact encoding via k = ⌈log₂(1/ε)⌉ formula |
 //! | [`quantizer`] | Constraint-preserving quantization (TurboQuant, BitNet, PolarQuant) |
+//! | [`fixed`] | Whole numbers for control loops: the same bits on every machine |
 //! | [`golden`] | Exact directions and turns in space, by way of the golden ratio |
 //! | [`holonomy`] | Consistency verification around cycles |
 //! | [`cache`] | Thread-safe lattice caching for performance |
@@ -144,6 +145,7 @@ mod circle;
 pub mod cohomology;
 pub mod csp;
 pub mod curvature;
+pub mod fixed;
 pub mod gauge;
 pub mod golden;
 pub mod hidden_dimensions;
