@@ -18,11 +18,16 @@ Snap results do not change: every lookup returns the same bits as 0.2.0.
 - `golden`, for three dimensions. `Cell` gives a direction an address with whole numbers only, on cells whose areas
   differ by 1.27 at most. `TurnCode` writes a rotation in 12 to 32 bits, with a worst error of 0.108 degrees at 32.
   `Golden` is exact arithmetic with a + b phi, and `turns` the sixty rotations of the icosahedron. See `docs/GOLDEN.md`.
+- `examples/golden_speed.rs` times the `golden` module.
 
 ### Changed
 - `PythagoreanManifold` finds points by their angle instead of through a KD-tree. Snapping is about 3 to 5 times faster
   and building about 8 times faster.
 - `snap_batch_simd` and `snap_batch_simd_into` use the index instead of comparing every point.
+- `Cell::of` reads the whole address off at once instead of cutting 26 times, and falls back to whole numbers near an
+  edge: 75 ns instead of 0.9 to 2 microseconds, with the same addresses. `center` and `neighbors` likewise.
+- `TurnCode` looks at five groups instead of sixty turns, and no longer calls the system's sine and arc tangent.
+  Writing takes about half the time. The numbers written are the same; rotations read back can differ in the last digit.
 
 ## [0.2.0] - 2026-12-24
 

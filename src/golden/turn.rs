@@ -69,46 +69,116 @@ pub struct TurnCode {
     before: Vec<u32>,
 }
 
-/// The six directions through opposite faces of the room.
-fn faces() -> &'static [[f64; 3]; 6] {
-    static FACES: OnceLock<[[f64; 3]; 6]> = OnceLock::new();
-    FACES.get_or_init(|| {
-        let n = (PHI + 2.0).sqrt();
-        let (s, l) = (1.0 / n, PHI / n);
-        // The axes of the turns of 72 degrees, as they are in the table.
-        let mut out = [[0.0; 3]; 6];
-        let mut k = 0;
-        for t in turns() {
-            // w = phi / 2
-            if t[0] == Golden::new(0, 1) && k < 6 {
-                let v = [t[1].to_f64(), t[2].to_f64(), t[3].to_f64()];
-                let m = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
-                let v = v.map(|c| {
-                    let c = c / m;
-                    // Put the exact values in place of the computed ones.
-                    if c.abs() < 0.1 {
-                        0.0
-                    } else if c.abs() < 0.7 {
-                        s.copysign(c)
-                    } else {
-                        l.copysign(c)
-                    }
-                });
-                let known = |f: &[f64; 3]| (f[0] * v[0] + f[1] * v[1] + f[2] * v[2]).abs() > 0.9;
-                if !out[..k].iter().any(known) {
-                    out[k] = v;
-                    k += 1;
-                }
+fn rooms() -> &'static [[f64; 4]; 60] {
+    static ROOMS: OnceLock<[[f64; 4]; 60]> = OnceLock::new();
+    ROOMS.get_or_init(|| turns().map(|t| t.map(|c| c.to_f64() / 2.0)))
+}
+
+/// The sixty turns in five groups of twelve. Each group is `t * h` for the
+/// twelve turns `t` of a tetrahedron: (1, 0, 0, 0) and its shifts, and
+/// (1/2, 1/2, 1/2, 1/2) with any signs. The nearest `t` to a quaternion can be
+/// seen at a glance, so the nearest of sixty takes five glances.
+struct Groups {
+    /// The conjugate of each `h`.
+    back: [[f64; 4]; 5],
+    /// Which room `t * h` is. For `t` first the four shifts, then the eight
+    /// patterns of signs, counted from the sign of w.
+    room: [[u8; 12]; 5],
+}
+
+fn groups() -> &'static Groups {
+    static GROUPS: OnceLock<Groups> = OnceLock::new();
+    GROUPS.get_or_init(|| {
+        let find = |q: [f64; 4]| {
+            let same = |g: &[f64; 4]| (0..4).map(|i| g[i] * q[i]).sum::<f64>().abs() > 0.999;
+            rooms()
+                .iter()
+                .position(same)
+                .expect("the turns are a group")
+        };
+        let mut out = Groups {
+            back: [[0.0; 4]; 5],
+            room: [[0; 12]; 5],
+        };
+        let mut seen = [false; 60];
+        for k in 0..5 {
+            let h = rooms()[seen.iter().position(|s| !s).expect("five groups")];
+            out.back[k] = [h[0], -h[1], -h[2], -h[3]];
+            for t in 0..12 {
+                let q = if t < 4 {
+                    [0, 1, 2, 3].map(|i| if i == t { 1.0 } else { 0.0 })
+                } else {
+                    let minus = |i: usize| if (t - 4) >> i & 1 == 1 { -0.5 } else { 0.5 };
+                    [0.5, minus(0), minus(1), minus(2)]
+                };
+                let room = find(mul(q, h));
+                out.room[k][t] = room as u8;
+                seen[room] = true;
             }
         }
-        debug_assert_eq!(k, 6);
         out
     })
 }
 
-fn rooms() -> &'static [[f64; 4]; 60] {
-    static ROOMS: OnceLock<[[f64; 4]; 60]> = OnceLock::new();
-    ROOMS.get_or_init(|| turns().map(|t| t.map(|c| c.to_f64() / 2.0)))
+/// The room whose middle is nearest to `q`.
+fn nearest(q: [f64; 4]) -> usize {
+    let groups = groups();
+    let mut best = (-1.0, 0, 0, [0.0; 4]);
+    for (k, &back) in groups.back.iter().enumerate() {
+        let p = mul(q, back);
+        let a = p.map(f64::abs);
+        let half = 0.5 * (a[0] + a[1] + a[2] + a[3]);
+        let (i, j) = (usize::from(a[1] > a[0]), 2 + usize::from(a[3] > a[2]));
+        let long = if a[j] > a[i] { j } else { i };
+        let (near, t) = if half > a[long] {
+            (half, 4)
+        } else {
+            (a[long], long)
+        };
+        if near > best.0 {
+            best = (near, k, t, p);
+        }
+    }
+    let (_, k, mut t, p) = best;
+    if t == 4 {
+        let minus = |i: usize| usize::from((p[i] < 0.0) != (p[0] < 0.0));
+        t += minus(1) | minus(2) << 1 | minus(3) << 2;
+    }
+    usize::from(groups.room[k][t])
+}
+
+// The functions that take a room to flat space and back, as polynomials in the
+// square of the length. A room is small, so they are short. They use only
+// sums and products, which every machine rounds alike. The sines of two system
+// libraries differ in the last digit now and then, and then so would the codes.
+
+/// arctan(t) / t from t^2, for t up to 0.424. Off by less than 1e-16.
+fn arctan_over(tt: f64) -> f64 {
+    #[rustfmt::skip]
+    const C: [f64; 13] = [
+        1.0, -0.3333333333333332, 0.19999999999995163, -0.14285714285120382,
+        0.11111111073137155, -0.0909090764194084, 0.0769227207617262,
+        -0.06666077084139005, 0.05875622340919228, -0.05209763181851657,
+        0.04469728244916598, -0.03271448708753939, 0.014448559120252398,
+    ];
+    C.iter().rev().fold(0.0, |sum, c| sum * tt + c)
+}
+
+/// cos(n) and sin(n) / n from n^2, for n up to 0.53. Off by less than 1e-16.
+fn cos_and_sin_over(nn: f64) -> (f64, f64) {
+    #[rustfmt::skip]
+    const COS: [f64; 8] = [
+        1.0, -0.5, 0.041666666666666664, -0.0013888888888888844, 2.48015873014846e-5,
+        -2.755731909509036e-7, 2.0876667362552376e-9, -1.1438287999083292e-11,
+    ];
+    #[rustfmt::skip]
+    const SIN: [f64; 8] = [
+        1.0, -0.16666666666666666, 0.008333333333333333, -0.00019841269841269814,
+        2.7557319223925465e-6, -2.5052108309605156e-8, 1.6058991106323296e-10,
+        -7.628068375424947e-13,
+    ];
+    let sum = |c: &[f64; 8]| c.iter().rev().fold(0.0, |sum, c| sum * nn + c);
+    (sum(&COS), sum(&SIN))
 }
 
 impl TurnCode {
@@ -151,30 +221,25 @@ impl TurnCode {
     /// The first and last x in a row whose cell reaches into the room.
     fn row(step: f64, y: i32, z: i32) -> Option<(i32, i32)> {
         // How far the lattice's own cell sticks out towards a face: its
-        // corners are (0, 1/2, 1) in any order, the faces look along
-        // (0, 1, phi). The room's faces are a tenth of pi away.
-        let limit = std::f64::consts::PI / 10.0 / step + (PHI + 0.5) / (PHI + 2.0).sqrt() + 1e-9;
-        let (mut lo, mut hi) = (f64::NEG_INFINITY, f64::INFINITY);
-        for f in faces() {
-            let c = f64::from(y) * f[1] + f64::from(z) * f[2];
-            if f[0] == 0.0 {
-                if c.abs() > limit {
-                    return None;
-                }
-                continue;
-            }
-            let (p, q) = ((-limit - c) / f[0], (limit - c) / f[0]);
-            lo = lo.max(p.min(q));
-            hi = hi.min(p.max(q));
+        // corners are (0, 1/2, 1) in any order. The room's faces look along
+        // (phi, 1, 0) and its shifts, with any signs, and are a tenth of pi
+        // away. So with s and l for 1 and phi over the length of that,
+        //   l|x| + s|y|, s|x| + l|z| and l|y| + s|z| are at most the limit.
+        let n = (PHI + 2.0).sqrt();
+        let (s, l) = (1.0 / n, PHI / n);
+        let limit = std::f64::consts::PI / 10.0 / step + (PHI + 0.5) / n + 1e-9;
+        let (ay, az) = (f64::from(y.abs()), f64::from(z.abs()));
+        if l * ay + s * az > limit {
+            return None;
         }
-        if lo > hi {
+        let far = ((limit - s * ay) / l).min((limit - l * az) / s);
+        if far < 0.0 {
             return None;
         }
         // To the nearest x of the right parity, inwards.
-        let odd = z & 1;
-        let from = (lo.ceil() as i32) + ((lo.ceil() as i32 ^ odd) & 1);
-        let to = (hi.floor() as i32) - ((hi.floor() as i32 ^ odd) & 1);
-        (from <= to).then_some((from, to))
+        let to = far as i32;
+        let to = to - ((to ^ z) & 1);
+        (to >= 0).then_some((-to, to))
     }
 
     /// The number of a place, if the code has it.
@@ -216,24 +281,14 @@ impl TurnCode {
             return None;
         }
         let q = q.map(|c| c / big);
-        let (mut room, mut best) = (0, -1.0);
-        for (i, g) in rooms().iter().enumerate() {
-            let d = (g[0] * q[0] + g[1] * q[1] + g[2] * q[2] + g[3] * q[3]).abs();
-            if d > best {
-                (room, best) = (i, d);
-            }
-        }
+        let room = nearest(q);
         let g = rooms()[room];
         let r = mul([g[0], -g[1], -g[2], -g[3]], q);
-        let sign = if r[0] < 0.0 { -1.0 } else { 1.0 };
-        let v = [r[1] * sign, r[2] * sign, r[3] * sign];
-        let n = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
-        // The angle over its sine, over the step.
-        let k = if n > 1e-12 {
-            n.atan2(r[0] * sign) / n
-        } else {
-            1.0 / (r[0] * sign)
-        } / self.step;
+        // Seen from the middle of the sphere, on the plane that touches it at
+        // the middle of the room; then along the sphere. The sign of q cancels.
+        let part = 1.0 / r[0];
+        let v = [r[1] * part, r[2] * part, r[3] * part];
+        let k = arctan_over(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]) / self.step;
         let t = v.map(|c| c * k);
 
         // The lattice is two sets of cubes; take the nearer point.
@@ -267,9 +322,8 @@ impl TurnCode {
         let (from, _) = Self::row(self.step, y, z)?;
         let x = from + 2 * (place - self.before[line]) as i32;
         let v = [x, y, z].map(|c| f64::from(c) * self.step);
-        let n = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
-        let k = if n > 0.0 { n.sin() / n } else { 1.0 };
-        Some(mul(*g, [n.cos(), v[0] * k, v[1] * k, v[2] * k]))
+        let (cos, k) = cos_and_sin_over(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+        Some(mul(*g, [cos, v[0] * k, v[1] * k, v[2] * k]))
     }
 }
 
@@ -331,6 +385,52 @@ mod tests {
                 .sqrt()
         };
         4.0 * (d(1.0).min(d(-1.0)) / 2.0).asin()
+    }
+
+    /// The same dice every time, between -1 and 1.
+    fn dice(mut x: u64) -> impl FnMut() -> f64 {
+        move || {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            (x >> 11) as f64 / (1u64 << 52) as f64 - 1.0
+        }
+    }
+
+    #[test]
+    fn five_glances_find_the_nearest_of_sixty() {
+        let mut next = dice(3);
+        for _ in 0..100_000 {
+            let q = [0; 4].map(|_| next());
+            let near = |g: &[f64; 4]| (0..4).map(|i| g[i] * q[i]).sum::<f64>().abs();
+            let best = rooms().iter().map(near).fold(0.0, f64::max);
+            assert!(near(&rooms()[nearest(q)]) > best - 1e-14, "{q:?}");
+        }
+    }
+
+    #[test]
+    fn the_polynomials_are_the_functions() {
+        for i in 1..=100_000 {
+            let t = f64::from(i) * 0.424 / 100_000.0;
+            assert!((arctan_over(t * t) - t.atan() / t).abs() < 4e-16, "{t}");
+            let n = f64::from(i) * 0.53 / 100_000.0;
+            let (cos, sin) = cos_and_sin_over(n * n);
+            assert!((cos - n.cos()).abs() < 4e-16, "{n}");
+            assert!((sin - n.sin() / n).abs() < 4e-16, "{n}");
+        }
+        // No point is further from the middle of its own room than that. The
+        // coarsest code has the ones that stick out most.
+        for bits in MIN_BITS..=16 {
+            let code = TurnCode::new(bits).unwrap();
+            let widest = (0..1u32 << bits)
+                .filter_map(|n| Some((n / code.places(), code.decode(n)?)))
+                .map(|(room, q)| {
+                    let g = rooms()[room as usize];
+                    (0..4).map(|i| g[i] * q[i]).sum::<f64>().min(1.0).acos()
+                })
+                .fold(0.0, f64::max);
+            assert!(widest < 0.53, "{bits} bits: {widest}");
+        }
     }
 
     #[test]
