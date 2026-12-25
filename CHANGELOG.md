@@ -10,6 +10,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 > described below, `0.1.1` fixed them but does not always snap to the nearest point, and `0.2.0` does.
 > The quantizer modes give wrong results before `0.3.0`.
 
+## [0.3.1] - 2026-12-25
+
+### Documentation
+
+- README: install instructions, the latest version, and a version history.
+
 ## [0.3.0] - 2026-12-25
 
 Snap results do not change: every lookup returns the same bits as 0.2.0.
