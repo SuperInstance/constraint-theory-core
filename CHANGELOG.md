@@ -8,8 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 > **Version note.** The 1.x and 2.x releases of this crate are yanked, so they cannot be
 > installed. `0.1.0` was published with the solver faults
 > described below, `0.1.1` fixed them but does not always snap to the nearest point, and `0.2.0` does.
+> The quantizer modes give wrong results before `0.3.0`.
 
-## [Unreleased]
+## [0.3.0] - 2026-12-25
 
 Snap results do not change: every lookup returns the same bits as 0.2.0.
 

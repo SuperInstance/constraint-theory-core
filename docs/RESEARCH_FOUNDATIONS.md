@@ -304,7 +304,7 @@ def generate_quadruples(max_d):
   author={SuperInstance},
   year={2025},
   url={https://github.com/SuperInstance/constraint-theory-core},
-  version={0.2.0}
+  version={0.3.0}
 }
 ```
 
