@@ -255,7 +255,7 @@ let code = TurnCode::new(32).unwrap();
 let written: u32 = code.encode([1.0, 0.0, 0.2, 0.0]).unwrap();
 ```
 
-[docs/GOLDEN.md](docs/GOLDEN.md) has the details, and [the paper](https://github.com/SuperInstance/plato-papers/blob/master/golden-geometry-paper.md) the experiments, with a long list of what did not work.
+`Cell` is also [one C99 header](c/golden.h), with the same answers. [docs/GOLDEN.md](docs/GOLDEN.md) has the details, and [the paper](https://github.com/SuperInstance/plato-papers/blob/master/golden-geometry-paper.md) the experiments, with a long list of what did not work.
 
 ### Whole numbers for a control loop
 
@@ -271,6 +271,8 @@ let gain = Fix::<30>::ratio(3, 2).unwrap();
 let rudder = off.to::<30>().unwrap().mul(gain);      // Some(..), rounded once, or None if it does not fit
 assert!((rudder.unwrap().to_f64() * 180.0 - 30.0).abs() < 1e-6);
 ```
+
+A `Fix` has 32 bits, so more places after the point means less room before it: `Fix<16>` holds up to 32,768, `Fix<24>` up to 128, `Fix<30>` up to 2. Whatever does not fit is `None`.
 
 It is **not** for less drift. A 64-bit float drifts less than 16 places do, and [docs/FIXED.md](docs/FIXED.md) has the tables, losing rows included. The rule is [two pages](docs/NUMBER-FORMAT.md), and there is [a version in C](c/fixed.h).
 

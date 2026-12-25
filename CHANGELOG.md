@@ -10,6 +10,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 > described below, `0.1.1` fixed them but does not always snap to the nearest point, and `0.2.0` does.
 > The quantizer modes give wrong results before `0.3.0`.
 
+## [Unreleased]
+
+### Added
+
+- `c/golden.h`: the `golden` module's `Cell` in C99, one header, with no maths library and no allocation. The same
+  addresses, centres, corners and neighbours as the Rust, which CI checks line by line with `c/golden_table.c` and
+  `examples/golden_table.rs`. `TurnCode`, `turns` and `Golden` are not in it. See `docs/GOLDEN.md`.
+
 ## [0.3.1] - 2026-12-25
 
 ### Documentation

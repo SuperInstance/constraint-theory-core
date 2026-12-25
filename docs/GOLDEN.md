@@ -20,6 +20,23 @@ let up = cell.parent();                              // exactly the four that sh
 - The same address on every machine. `tools/golden_cells.py` and `tools/golden_cells.mjs` are the same thing in Python and JavaScript, small enough to copy, with `tests/data/golden_cells.csv` to check a version of your own.
 - About 75 nanoseconds each, at any level. A direction exactly on an edge, such as (0, 0, 1), takes about 1.7 microseconds.
 
+### The same in C
+
+[c/golden.h](../c/golden.h) is `Cell` as one C99 header: no maths library, no allocation.
+
+```c
+#include "golden.h"
+
+int64_t direction[3] = {3, -4, 12};
+gd_cell cell, around[3];
+if (gd_cell_of(direction, 10, &cell))
+    gd_neighbors(cell, around);
+```
+
+CI compares 98,745 lines of addresses, centres, corners and neighbours with the Rust, on a 64-bit machine and on an
+emulated 32-bit ARM. For a chip without floating point, define `GD_WHOLE_ONLY`: the same addresses, more slowly.
+It has not been run on a real microcontroller, only compiled for Cortex-M0+ and M4.
+
 ### Why it is fast, and still exact
 
 An address used to be found one cut after another. It can be read off all at once. Write the direction as shares x0 + x1 + x2 = 1 of the three corners of its triangle, and take the first bits of each share as a whole number: a0, a1, a2. Then the digits of the address, two bits each, are
