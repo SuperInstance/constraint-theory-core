@@ -1,6 +1,6 @@
 [package]
 name = "constraint-theory-core"
-version = "0.3.0"
+version = "0.3.1"
 edition = "2021"
 rust-version = "1.75"
 description = "Deterministic snapping to exact Pythagorean directions — maps continuous vectors to exact Pythagorean coordinates"

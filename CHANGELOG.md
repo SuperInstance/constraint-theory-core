@@ -18,6 +18,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   addresses, centres, corners and neighbours as the Rust, which CI checks line by line with `c/golden_table.c` and
   `examples/golden_table.rs`. `TurnCode`, `turns` and `Golden` are not in it. See `docs/GOLDEN.md`.
 
+## [0.3.1] - 2026-12-25
+
+### Documentation
+
+- README: install instructions, the latest version, and a version history.
+
 ## [0.3.0] - 2026-12-25
 
 Snap results do not change: every lookup returns the same bits as 0.2.0.
