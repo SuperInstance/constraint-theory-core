@@ -420,3 +420,34 @@ cargo fmt && cargo clippy -- -D warnings && cargo test
 ## License
 
 MIT
+
+## Install
+
+```sh
+cargo add constraint-theory-core
+```
+
+or in Cargo.toml:
+
+```toml
+[dependencies]
+constraint-theory-core = "0.3.1"
+```
+
+Latest release: **0.3.1** — [docs.rs](https://docs.rs/constraint-theory-core) · [source](https://github.com/SuperInstance/constraint-theory-core) · [CHANGELOG](CHANGELOG.md)
+
+## Version history
+
+| Version | Released | What changed |
+|---|---|---|
+| 0.3.1 | 2026-12-25 | Released 2026-12-25. |
+| 0.3.0 | 2026-12-25 | Snap results do not change: every lookup returns the same bits as 0.2.0. **Every mode of `PythagoreanQuantizer` returns different numbers th |
+| 0.2.0 | 2026-12-25 | **Snap results change.** The same input can snap to a different (nearer) point than in 0.1.1, so machines that must agree have to run the sa |
+| 0.1.1 | 2026-12-24 | **CSP solvers could call a solvable problem unsolvable.** `enforce_ac3`, `solve_bt_fc`, `solve_bt_mac` and `solve_with_stats` looked at only |
+| 0.1.0 | 2026-07-13 | Released 2026-07-13. |
+| 2.2.1 (yanked) | 2026-07-12 | Released 2026-07-12. |
+| 2.2.0 (yanked) | 2026-05-03 | Released 2026-05-03. |
+| 2.1.0 (yanked) | 2026-05-01 | Released 2026-05-01. |
+| 2.0.0 (yanked) | 2026-04-26 | Released 2026-04-26. |
+| 1.0.1 (yanked) | 2026-03-27 | **MASTER_SCHEMA.md**: Master documentation linking all ecosystem components **INTEGRATION.md**: Python FFI, WASM compilation, and cross-plat |
+| 1.0.0 (yanked) | 2026-03-19 | **PythagoreanManifold**: Core manifold implementation with KD-tree indexing **snap() function**: O(log n) nearest neighbor lookup |
