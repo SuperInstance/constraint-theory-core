@@ -1,189 +1,139 @@
-//! Quantizer Example
+//! What each mode of `PythagoreanQuantizer` actually does, losing rows included.
 //!
-//! Demonstrates the PythagoreanQuantizer which integrates multiple
-//! quantization technologies:
+//! `cargo run --release --example quantizer`
 //!
-//! - **Ternary (BitNet)**: {-1, 0, 1} for LLM weights
-//! - **Polar (PolarQuant)**: Exact unit norm preservation
-//! - **Turbo (TurboQuant)**: Near-optimal distortion
-//! - **Hybrid**: Auto-select based on input characteristics
+//! The error is relative mean square error: the sum of (x - y)^2 over the sum of x^2,
+//! where y is `QuantizationResult::reconstruct()`. 0 is exact; 1 is no better than
+//! answering all zeros.
 
-use constraint_theory_core::{
-    quantizer::{PythagoreanQuantizer, QuantizationMode, Rational},
-    PythagoreanManifold,
-};
+use constraint_theory_core::quantizer::{PythagoreanQuantizer, QuantizationMode};
+use std::collections::BTreeSet;
+
+const N: usize = 4096;
+
+/// A fixed stream of standard normal numbers (xorshift and Box-Muller).
+fn gaussian(seed: u64) -> Vec<f64> {
+    let mut s = seed;
+    let mut uniform = move || {
+        s ^= s << 13;
+        s ^= s >> 7;
+        s ^= s << 17;
+        ((s >> 11) as f64 + 0.5) / (1u64 << 53) as f64
+    };
+    (0..N)
+        .map(|_| {
+            let (a, b) = (uniform(), uniform());
+            (-2.0 * a.ln()).sqrt() * (std::f64::consts::TAU * b).cos()
+        })
+        .collect()
+}
+
+fn datasets() -> Vec<(&'static str, Vec<f64>)> {
+    let g = gaussian(0x9E37_79B9_7F4A_7C15);
+    let sparse = g
+        .iter()
+        .enumerate()
+        .map(|(i, &x)| if i % 10 == 0 { x } else { 0.0 })
+        .collect();
+    let norm = g.iter().map(|x| x * x).sum::<f64>().sqrt();
+    let unit = g.iter().map(|x| x / norm).collect();
+    let tiny = g.iter().map(|x| x * 1e-12).collect();
+    vec![
+        ("gaussian", g),
+        ("sparse 90%", sparse),
+        ("unit norm", unit),
+        ("x 1e-12", tiny),
+    ]
+}
+
+fn relative_error(x: &[f64], y: &[f64]) -> f64 {
+    if x.len() != y.len() {
+        return f64::NAN;
+    }
+    let e: f64 = x.iter().zip(y).map(|(a, b)| (a - b) * (a - b)).sum();
+    e / x.iter().map(|a| a * a).sum::<f64>()
+}
+
+fn cosine(x: &[f64], y: &[f64]) -> f64 {
+    let dot: f64 = x.iter().zip(y).map(|(a, b)| a * b).sum();
+    let nx: f64 = x.iter().map(|a| a * a).sum::<f64>().sqrt();
+    let ny: f64 = y.iter().map(|a| a * a).sum::<f64>().sqrt();
+    dot / (nx * ny)
+}
+
+/// The best evenly spaced, symmetric quantizer with `levels` levels for this very
+/// data: a search over the step. A yardstick, not one of the modes.
+fn best_uniform(x: &[f64], levels: u32) -> f64 {
+    let rms = (x.iter().map(|a| a * a).sum::<f64>() / x.len() as f64).sqrt();
+    let top = f64::from(levels - 1) / 2.0;
+    (1..=4000)
+        .map(|k| {
+            let step = rms * f64::from(k) / 1000.0;
+            let y: Vec<f64> = x
+                .iter()
+                .map(|&a| ((a / step + top).round().clamp(0.0, 2.0 * top) - top) * step)
+                .collect();
+            relative_error(x, &y)
+        })
+        .fold(f64::INFINITY, f64::min)
+}
 
 fn main() {
-    println!("=== Pythagorean Quantizer Example ===\n");
-
-    // Example 1: Different quantization modes
-    println!("--- Example 1: Quantization Modes ---");
-    let data = vec![0.6, 0.8, 0.0, 0.0];
-
+    let data = datasets();
     let modes = [
-        ("Ternary", QuantizationMode::Ternary),
-        ("Polar", QuantizationMode::Polar),
-        ("Turbo", QuantizationMode::Turbo),
-        ("Hybrid", QuantizationMode::Hybrid),
+        (QuantizationMode::Ternary, 1..=1),
+        (QuantizationMode::Polar, 1..=8),
+        (QuantizationMode::Turbo, 1..=8),
+        (QuantizationMode::Hybrid, 1..=8),
     ];
 
-    for (name, mode) in modes {
-        let quantizer = PythagoreanQuantizer::new(mode, 8);
-        let result = quantizer.quantize(&data);
-
-        println!("\n{} mode:", name);
-        println!("  Input:  {:?}", data);
-        println!("  Output: {:?}", result.data);
-        println!("  MSE:    {:.6}", result.mse);
-        println!("  Unit norm: {}", result.unit_norm_preserved);
+    println!("Relative mean square error, {N} values. `same x1000` says whether the error");
+    println!("stays the same when the input is multiplied by 1000. `values` counts the");
+    println!("different numbers in `data` for the gaussian input: at most 2^bits for Turbo,\nand for Polar many, since each value is a product of several angles.\n");
+    print!("{:8} {:>4} {:>6}", "mode", "bits", "values");
+    for (name, _) in &data {
+        print!(" {name:>10}");
     }
-    println!();
+    println!(" {:>7} {:>7} {:>9}", "cosine", "|data|", "same x1000");
 
-    // Example 2: Unit norm preservation (Polar mode)
-    println!("--- Example 2: Unit Norm Preservation ---");
-    let quantizer = PythagoreanQuantizer::for_embeddings();
+    for (mode, bits) in modes {
+        for b in bits {
+            let q = PythagoreanQuantizer::new(mode, b);
+            let gauss = q.quantize(&data[0].1);
+            let distinct: BTreeSet<u64> = gauss.data.iter().map(|v| v.to_bits()).collect();
+            print!("{:8} {b:4} {:6}", format!("{mode:?}"), distinct.len());
+            let mut invariant = true;
+            for (_, x) in &data {
+                let e = relative_error(x, &q.quantize(x).reconstruct());
+                let big: Vec<f64> = x.iter().map(|v| v * 1000.0).collect();
+                let e_big = relative_error(&big, &q.quantize(&big).reconstruct());
+                invariant &= (e - e_big).abs() <= 1e-9 * (1.0 + e.abs());
+                print!(" {e:10.6}");
+            }
+            println!(
+                " {:7.4} {:7.2} {:>9}",
+                cosine(&data[0].1, &gauss.reconstruct()),
+                gauss.norm(),
+                if invariant { "yes" } else { "NO" }
+            );
+        }
+    }
 
-    let unit_vectors = vec![
-        vec![1.0, 0.0, 0.0, 0.0],
-        vec![0.707, 0.707, 0.0, 0.0],
-        vec![0.6, 0.8, 0.0, 0.0],
-        vec![0.5, 0.5, 0.5, 0.5],
-    ];
-
-    for v in unit_vectors {
-        let result = quantizer.quantize(&v);
-        let original_norm: f64 = v.iter().map(|x| x * x).sum::<f64>().sqrt();
-        let quantized_norm = result.norm();
-
+    println!("\nHybrid says NO because it takes an input of length 1 to Polar, and the same");
+    println!("input times 1000 to Turbo.");
+    println!("\nYardsticks on the same gaussian input.");
+    println!("`2^(-2R)` is the least error any code of R bits per value can reach for");
+    println!("gaussian data. `uniform` is the best evenly spaced quantizer with 2^R levels.");
+    println!("{:>4} {:>10} {:>10}", "R", "2^(-2R)", "uniform");
+    for r in 1..=8u32 {
         println!(
-            "Original norm: {:.4} -> Quantized norm: {:.4} (preserved: {})",
-            original_norm, quantized_norm, result.unit_norm_preserved
+            "{r:4} {:10.6} {:10.6}",
+            0.25f64.powi(r as i32),
+            best_uniform(&data[0].1, 1 << r)
         );
     }
-    println!();
-
-    // Example 3: Ternary quantization for LLM weights
-    println!("--- Example 3: Ternary Quantization (LLM Weights) ---");
-    let quantizer = PythagoreanQuantizer::for_llm();
-
-    let weights = vec![-0.8, -0.1, 0.1, 0.9, 0.5, -0.3, 0.05, -0.95];
-    let result = quantizer.quantize(&weights);
-
-    println!("Weights: {:?}", weights);
-    println!("Quantized: {:?}", result.data);
-    println!("MSE: {:.4}", result.mse);
-    println!("Memory reduction: 32x (FP32 -> 1-bit ternary)\n");
-
-    // Example 4: Hybrid mode auto-selection
-    println!("--- Example 4: Hybrid Mode Auto-Selection ---");
-    let quantizer = PythagoreanQuantizer::hybrid();
-
-    let inputs = [
-        ("Unit vector", vec![0.6, 0.8]),
-        ("Sparse vector", vec![0.01, 0.02, 0.0, 0.0, 0.0, 0.0]),
-        ("Dense vector", vec![0.5, 0.6, 0.7, 0.8]),
-    ];
-
-    for (name, data) in inputs {
-        let result = quantizer.quantize(&data);
-        println!("{:15} -> {:?} mode", name, result.mode);
-    }
-    println!();
-
-    // Example 5: Pythagorean rational representation
-    println!("--- Example 5: Pythagorean Rationals ---");
-    let quantizer = PythagoreanQuantizer::new(QuantizationMode::Polar, 8);
-
-    let values = [0.6, 0.8, 0.5, 0.707];
-
-    for value in values {
-        let (snapped, num, den) = quantizer.snap_to_lattice(value, 50);
-        let rational = Rational::new(num, den);
-
-        println!(
-            "Value {:.4} -> {}/{} = {:.4} (is_pythagorean: {})",
-            value,
-            num,
-            den,
-            snapped,
-            rational.is_pythagorean()
-        );
-    }
-    println!();
-
-    // Example 6: Batch quantization
-    println!("--- Example 6: Batch Quantization ---");
-    let quantizer = PythagoreanQuantizer::for_embeddings();
-
-    let vectors: Vec<Vec<f64>> = (0..5)
-        .map(|i| {
-            let angle = (i as f64) * std::f64::consts::PI / 5.0;
-            vec![angle.cos(), angle.sin()]
-        })
-        .collect();
-
-    let results = quantizer.quantize_batch(&vectors);
-
-    println!("Batch quantized {} vectors:", results.len());
-    for (i, result) in results.iter().enumerate() {
-        println!(
-            "  {}: MSE = {:.6}, unit_norm = {}",
-            i, result.mse, result.unit_norm_preserved
-        );
-    }
-    println!();
-
-    // Example 7: Integration with manifold
-    println!("--- Example 7: Integration with Manifold ---");
-    let manifold = PythagoreanManifold::new(200);
-    let quantizer = PythagoreanQuantizer::for_embeddings();
-
-    let point = [0.577, 0.816]; // Close to 1/√3, 2/√3
-
-    // Snap with manifold
-    let (manifold_snapped, manifold_noise) = manifold.snap(point);
     println!(
-        "Manifold snap: {:?} (noise: {:.4})",
-        manifold_snapped, manifold_noise
+        "Best evenly spaced 3 levels (what a ternary code could do): {:.4}",
+        best_uniform(&data[0].1, 3)
     );
-
-    // Quantize
-    let result = quantizer.quantize(&[point[0] as f64, point[1] as f64]);
-    println!(
-        "Quantized:     {:?} (norm: {:.4})",
-        &result.data[..2],
-        result.norm()
-    );
-    println!();
-
-    // Example 8: Factory methods
-    println!("--- Example 8: Factory Methods ---");
-    let llm_q = PythagoreanQuantizer::for_llm();
-    let emb_q = PythagoreanQuantizer::for_embeddings();
-    let vdb_q = PythagoreanQuantizer::for_vector_db();
-    let hybrid_q = PythagoreanQuantizer::hybrid();
-
-    println!("for_llm():         mode = {:?}", llm_q.mode);
-    println!("for_embeddings():  mode = {:?}", emb_q.mode);
-    println!("for_vector_db():   mode = {:?}", vdb_q.mode);
-    println!("hybrid():          mode = {:?}", hybrid_q.mode);
-    println!();
-
-    // Example 9: Comparing quantization quality
-    println!("--- Example 9: Quantization Quality Comparison ---");
-    let original = vec![0.6, 0.8, 0.1, 0.2, 0.3, 0.4];
-
-    for bits in [1, 2, 4, 8] {
-        let quantizer = PythagoreanQuantizer::new(QuantizationMode::Turbo, bits);
-        let result = quantizer.quantize(&original);
-
-        println!(
-            "{:2} bits: MSE = {:.6}, levels = {}",
-            bits,
-            result.mse,
-            1 << bits
-        );
-    }
-
-    println!("\n=== Quantizer Example Complete ===");
 }

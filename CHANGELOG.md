@@ -13,6 +13,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Snap results do not change: every lookup returns the same bits as 0.2.0.
 
+### `quantizer`: results change
+
+**Every mode of `PythagoreanQuantizer` returns different numbers than 0.2.0, and so does
+`snap_to_pythagorean`.** Errors before and after, and what is still poor, are in `docs/QUANTIZER.md`.
+
+- `QuantizationResult` has a new field, `scale`, and a method `reconstruct()` for `scale * data`, the approximation
+  of the input. Code that builds or takes apart the struct field by field has to name `scale`.
+- `Ternary` had no scale, so weights of size 0.02 came back as 1. The codes now follow the weight rounding rule of
+  BitNet b1.58 (zero below half the mean magnitude, not a tenth), `scale` is the mean magnitude and `bits` in the
+  result is 2.
+- `Polar` threw away the size of every pair, sent angles outside the first quadrant to the wrong place, ignored
+  `bits` and returned one value for an all-zero input. It is now angle coding over a tree of pairs, `bits` per angle,
+  with the length of the input in `scale`.
+- `Turbo` snapped its levels to 16 fixed ratios, so `bits` above 4 did nothing. It is now plain evenly spaced levels.
+  Data smaller than 1e-10 was flattened to one value.
+- `mse` is now always the error of `scale * data` against the input.
+- An input with a NaN or an infinity comes back as all NaN with `constraints_satisfied` false.
+- `Hybrid` counts a value as small against the largest magnitude, not against 0.1.
+- `snap_to_pythagorean` keeps the sign (negative values went to 0) and no longer returns 1/2 or sqrt(2)/2, which
+  are not Pythagorean ratios.
+- `snap_to_lattice` handles negative values and can return 0 and 1.
+- `Rational::is_pythagorean` no longer overflows for denominators above 4294967295.
+- Documentation no longer says near-optimal, exact, O(d log d) or 16x, and says that no mode is the published
+  method it is named after. `examples/quantizer.rs` now prints measured errors.
+
 ### Added
 - `snap_exact` and `ExactTriple`: the nearest Pythagorean point as whole numbers, at any density, without a lattice.
 - `golden`, for three dimensions. `Cell` gives a direction an address with whole numbers only, on cells whose areas

@@ -332,31 +332,33 @@ let encoded = config.encode(&[0.6, 0.8]);
 
 ### PythagoreanQuantizer
 
-Unified quantization with constraint preservation, integrating TurboQuant, BitNet, and PolarQuant technologies.
+Three simple quantizers and a mode that picks one. They are named after BitNet,
+PolarQuant and TurboQuant but are not those methods: [docs/QUANTIZER.md](docs/QUANTIZER.md)
+says how they differ and has the measured errors.
 
 ```rust
 use constraint_theory_core::{PythagoreanQuantizer, QuantizationMode};
 
 // Create quantizer for different use cases
-let llm_quantizer = PythagoreanQuantizer::for_llm();     // Ternary {-1, 0, 1}
-let embed_quantizer = PythagoreanQuantizer::for_embeddings(); // Polar, unit norm
-let db_quantizer = PythagoreanQuantizer::for_vector_db();     // Turbo, near-optimal
+let llm_quantizer = PythagoreanQuantizer::for_llm();     // Ternary: codes and a scale
+let embed_quantizer = PythagoreanQuantizer::for_embeddings(); // Polar, 8 bits
+let db_quantizer = PythagoreanQuantizer::for_vector_db();     // Turbo, 4 bits
 
-// Quantize with constraint preservation
 let vector = vec![0.6, 0.8, 0.0, 0.0];
 let result = embed_quantizer.quantize(&vector);
 
-// Result preserves unit norm exactly
+// `data` has length 1 (to rounding); `scale * data` approximates the input
 assert!(result.unit_norm_preserved);
+let approx = result.reconstruct();
 ```
 
 **Quantization Modes:**
-| Mode | Description | Best For |
-|------|-------------|----------|
-| Ternary | {-1, 0, 1} values | LLM weights, sparse data |
-| Polar | Exact unit norm | Embeddings, direction vectors |
-| Turbo | Near-optimal distortion | Vector databases, general |
-| Hybrid | Auto-select | Unknown input characteristics |
+| Mode | `data` holds | `bits` |
+|------|--------------|--------|
+| Ternary | -1, 0, 1 | not used |
+| Polar | a vector of length 1 | per angle |
+| Turbo | evenly spaced values | per value |
+| Hybrid | one of the above | as the mode picked |
 
 ### Holonomy Verification
 

@@ -1,81 +1,83 @@
-//! Pythagorean Quantizer - Unified Quantization with Constraint Preservation
+//! Pythagorean Quantizer - three simple quantizers and a mode that picks one
 //!
-//! This module provides the `PythagoreanQuantizer` which synthesizes multiple
-//! quantization technologies for exact constraint satisfaction:
+//! | Mode | What it does | What `data` holds | `scale` |
+//! |------|--------------|-------------------|---------|
+//! | `Ternary` | rounds each value over the mean magnitude to -1, 0 or 1 | the codes | the mean magnitude |
+//! | `Polar` | rounds the angles of a tree of pairs to `bits` bits each | a vector of length 1 | the length of the input |
+//! | `Turbo` | rounds to `2^bits` evenly spaced values from the least to the greatest | the values | 1 |
+//! | `Hybrid` | picks one of the three from the input | | |
 //!
-//! - **TurboQuant**: Near-optimal distortion, works online, O(d log d)
-//! - **BitNet**: Ternary weights {-1, 0, 1} for LLM inference
-//! - **PolarQuant**: Exact unit norm preservation via polar coordinate quantization
+//! The approximation of the input is `scale * data`, which
+//! [`QuantizationResult::reconstruct`] returns.
 //!
-//! # Architecture
+//! The modes are named after published methods, but none of them is that method:
 //!
-//! ```text
-//! Input ──► [Mode Selector] ──► [Quantizer] ──► [Constraint Layer]
+//! - `Ternary` uses the weight rounding rule of BitNet b1.58
+//!   (<https://arxiv.org/abs/2402.17764>), but BitNet trains a network through that rule
+//!   and this only rounds the numbers it is given.
+//! - `Polar` is not PolarQuant (<https://arxiv.org/abs/2502.02617>): it has no random
+//!   rotation and no codebook fitted to the angles.
+//! - `Turbo` is not TurboQuant (<https://arxiv.org/abs/2504.19874>): it has no random
+//!   rotation and no optimal scalar codebook, and has none of its error bound.
 //!
-//! Modes:
-//! • TERNARY  (BitNet): {-1, 0, 1} for LLM weights
-//! • POLAR    (PolarQuant): Exact unit norm preservation
-//! • TURBO    (TurboQuant): Near-optimal distortion
-//! • HYBRID: Auto-select based on input characteristics
-//! ```
+//! `data` is a `Vec<f64>`, so nothing here saves memory until you pack the codes
+//! yourself. `docs/QUANTIZER.md` has measured errors, the bad ones included.
 //!
 //! # Example
 //!
 //! ```
 //! use constraint_theory_core::quantizer::{PythagoreanQuantizer, QuantizationMode};
 //!
-//! // Create a quantizer with POLAR mode for unit norm preservation
-//! let quantizer = PythagoreanQuantizer::new(QuantizationMode::Polar, 8);
+//! let quantizer = PythagoreanQuantizer::new(QuantizationMode::Ternary, 1);
+//! let result = quantizer.quantize(&[0.02, -0.02, 0.02, -0.02]);
 //!
-//! // Quantize a vector
-//! let vector = vec![0.6, 0.8, 0.0, 0.0];
-//! let result = quantizer.quantize(&vector);
-//!
-//! // Result preserves unit norm exactly
-//! let norm: f64 = result.data.iter().map(|x| x * x).sum::<f64>().sqrt();
-//! assert!((norm - 1.0).abs() < 0.01);
+//! assert_eq!(result.data, [1.0, -1.0, 1.0, -1.0]);
+//! assert!((result.reconstruct()[0] - 0.02).abs() < 1e-12);
 //! ```
-
-use std::f64;
 
 /// Quantization modes supported by PythagoreanQuantizer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum QuantizationMode {
-    /// Ternary quantization (BitNet style): {-1, 0, 1}
-    /// Best for: LLM weights, sparse representations
+    /// The codes -1, 0 and 1 with one scale, by the weight rounding rule of BitNet b1.58
+    /// (<https://arxiv.org/abs/2402.17764>) applied after the fact, which is not BitNet.
+    /// Takes no notice of `bits`.
     Ternary,
 
-    /// Polar coordinate quantization (PolarQuant style)
-    /// Best for: Unit norm preservation, embeddings
+    /// Evenly rounded angles, which is not PolarQuant (<https://arxiv.org/abs/2502.02617>).
+    /// The length of the input goes to `scale` and `data` has length 1.
     Polar,
 
-    /// Near-optimal distortion quantization (TurboQuant style)
-    /// Best for: Vector databases, general purpose
+    /// Evenly spaced levels from the least value to the greatest, which is not
+    /// TurboQuant (<https://arxiv.org/abs/2504.19874>).
     Turbo,
 
-    /// Auto-select mode based on input characteristics
+    /// `Polar` for an input whose length is within 0.01 of 1, else `Ternary` if more
+    /// than half of the values are under a tenth of the largest magnitude, else `Turbo`.
     Hybrid,
 }
 
 /// Result of quantization operation.
 #[derive(Clone, Debug)]
 pub struct QuantizationResult {
-    /// Quantized data
+    /// Quantized data. Multiply by `scale` to get the approximation of the input.
     pub data: Vec<f64>,
     /// Quantization mode used
     pub mode: QuantizationMode,
-    /// Bits per element
+    /// Bits per code: as asked for, except that `Ternary` always reports 2
     pub bits: u8,
-    /// Mean squared error from original
+    /// Mean squared error of `scale * data` from the input
     pub mse: f64,
-    /// Whether constraints are satisfied
+    /// False for an input with a NaN or an infinity, and in `Polar` mode when `data`
+    /// could not be given length 1 (an empty or all-zero input)
     pub constraints_satisfied: bool,
-    /// Unit norm preserved (for Polar mode)
+    /// Whether the length of `data` is within 0.01 of 1
     pub unit_norm_preserved: bool,
+    /// What `data` has to be multiplied by
+    pub scale: f64,
 }
 
 impl QuantizationResult {
-    /// Create a new quantization result.
+    /// Create a new quantization result, with a scale of 1.
     pub fn new(data: Vec<f64>, mode: QuantizationMode, bits: u8) -> Self {
         Self {
             data,
@@ -84,7 +86,13 @@ impl QuantizationResult {
             mse: 0.0,
             constraints_satisfied: true,
             unit_norm_preserved: true,
+            scale: 1.0,
         }
+    }
+
+    /// The approximation of the input: `scale * data`.
+    pub fn reconstruct(&self) -> Vec<f64> {
+        self.data.iter().map(|x| self.scale * x).collect()
     }
 
     /// Compute the norm of the quantized vector.
@@ -98,15 +106,30 @@ impl QuantizationResult {
     }
 }
 
-/// Pythagorean Quantizer - Unified quantization with constraint preservation.
-///
-/// Integrates TurboQuant, BitNet, and PolarQuant technologies with
-/// Pythagorean snapping for exact constraint satisfaction.
+/// The largest magnitude, by which the modes divide first so that their results do not
+/// depend on the size of the input and no square overflows or vanishes.
+fn largest(data: &[f64]) -> f64 {
+    data.iter().fold(0.0, |m, x| m.max(x.abs()))
+}
+
+/// The whole part of the square root.
+fn isqrt(x: u128) -> u128 {
+    let mut r = (x as f64).sqrt() as u128;
+    while !matches!(r.checked_mul(r), Some(s) if s <= x) {
+        r -= 1;
+    }
+    while matches!((r + 1).checked_mul(r + 1), Some(s) if s <= x) {
+        r += 1;
+    }
+    r
+}
+
+/// The quantizer: a mode and a number of bits.
 #[derive(Clone, Debug)]
 pub struct PythagoreanQuantizer {
     /// Quantization mode
     pub mode: QuantizationMode,
-    /// Bits per element (1 for ternary, 4-8 for others)
+    /// Bits per code for `Polar` and `Turbo`; `Ternary` takes no notice of it
     pub bits: u8,
     /// Maximum denominator for Pythagorean ratios
     #[allow(dead_code)]
@@ -119,7 +142,7 @@ impl PythagoreanQuantizer {
     /// # Arguments
     ///
     /// * `mode` - Quantization mode to use
-    /// * `bits` - Bits per element (1 for ternary, 4-8 for others)
+    /// * `bits` - Bits per code, at least 1; `Ternary` takes no notice of it
     ///
     /// # Example
     ///
@@ -136,17 +159,17 @@ impl PythagoreanQuantizer {
         }
     }
 
-    /// Create a quantizer optimized for LLM weights (ternary).
+    /// A `Ternary` quantizer.
     pub fn for_llm() -> Self {
         Self::new(QuantizationMode::Ternary, 1)
     }
 
-    /// Create a quantizer optimized for embeddings (polar).
+    /// A `Polar` quantizer with 8 bits.
     pub fn for_embeddings() -> Self {
         Self::new(QuantizationMode::Polar, 8)
     }
 
-    /// Create a quantizer optimized for vector databases (turbo).
+    /// A `Turbo` quantizer with 4 bits.
     pub fn for_vector_db() -> Self {
         Self::new(QuantizationMode::Turbo, 4)
     }
@@ -156,15 +179,10 @@ impl PythagoreanQuantizer {
         Self::new(QuantizationMode::Hybrid, 4)
     }
 
-    /// Quantize data with constraint preservation.
+    /// Quantize data.
     ///
-    /// # Arguments
-    ///
-    /// * `data` - Input data to quantize
-    ///
-    /// # Returns
-    ///
-    /// Quantization result with preserved constraints
+    /// The approximation of the input is [`QuantizationResult::reconstruct`], which is
+    /// `scale * data`. An input with a NaN or an infinity comes back as all NaN.
     ///
     /// # Example
     ///
@@ -172,26 +190,42 @@ impl PythagoreanQuantizer {
     /// use constraint_theory_core::quantizer::{PythagoreanQuantizer, QuantizationMode};
     ///
     /// let quantizer = PythagoreanQuantizer::new(QuantizationMode::Polar, 8);
-    /// let data = vec![0.6, 0.8, 0.0, 0.0];
-    /// let result = quantizer.quantize(&data);
+    /// let result = quantizer.quantize(&[3.0, 4.0]);
     ///
-    /// assert_eq!(result.data.len(), 4);
+    /// assert!((result.scale - 5.0).abs() < 1e-12);
+    /// assert!((result.reconstruct()[0] - 3.0).abs() < 0.1);
     /// ```
     pub fn quantize(&self, data: &[f64]) -> QuantizationResult {
         let mode = self.select_mode(data);
+        // Not `all`, which stops early and so is slower on the finite inputs.
+        let finite = data.iter().fold(true, |ok, x| ok & x.is_finite());
 
-        let (quantized, mse) = match mode {
-            QuantizationMode::Ternary => self.quantize_ternary(data),
-            QuantizationMode::Polar => self.quantize_polar(data),
-            QuantizationMode::Turbo => self.quantize_turbo(data),
-            QuantizationMode::Hybrid => self.quantize_hybrid(data),
+        let (quantized, scale) = if !finite {
+            (vec![f64::NAN; data.len()], f64::NAN)
+        } else {
+            match mode {
+                QuantizationMode::Ternary => self.quantize_ternary(data),
+                QuantizationMode::Polar => self.quantize_polar(data),
+                // `select_mode` never answers `Hybrid`.
+                QuantizationMode::Turbo | QuantizationMode::Hybrid => self.quantize_turbo(data),
+            }
         };
 
-        let mut result = QuantizationResult::new(quantized, mode, self.bits);
-        result.mse = mse;
+        let bits = match mode {
+            QuantizationMode::Ternary => 2,
+            _ => self.bits,
+        };
+        let mut result = QuantizationResult::new(quantized, mode, bits);
+        result.scale = scale;
+        result.mse = data
+            .iter()
+            .zip(&result.data)
+            .map(|(x, q)| (x - scale * q).powi(2))
+            .sum::<f64>()
+            / data.len().max(1) as f64;
         result.unit_norm_preserved = self.check_unit_norm(&result.data);
         result.constraints_satisfied =
-            result.unit_norm_preserved || mode != QuantizationMode::Polar;
+            finite && (result.unit_norm_preserved || mode != QuantizationMode::Polar);
 
         result
     }
@@ -206,8 +240,8 @@ impl PythagoreanQuantizer {
         let norm: f64 = data.iter().map(|x| x * x).sum::<f64>().sqrt();
         let is_unit_norm = (norm - 1.0).abs() < 0.01;
 
-        // Check sparsity (for ternary mode)
-        let threshold = 0.1;
+        // Check sparsity (for ternary mode), against the largest value
+        let threshold = 0.1 * largest(data);
         let sparse_count = data.iter().filter(|&&x| x.abs() < threshold).count();
         let sparsity = sparse_count as f64 / data.len() as f64;
 
@@ -220,198 +254,123 @@ impl PythagoreanQuantizer {
         }
     }
 
-    /// Ternary quantization (BitNet style): {-1, 0, 1}.
-    ///
-    /// Achieves 16x memory reduction for LLM weights.
+    /// The weight rounding rule of BitNet b1.58: with g the mean magnitude, the code is
+    /// x / g rounded and held to -1..=1, and the scale is g.
     fn quantize_ternary(&self, data: &[f64]) -> (Vec<f64>, f64) {
-        // Compute threshold for zero bucket
-        let mean_abs: f64 = data.iter().map(|x| x.abs()).sum::<f64>() / data.len().max(1) as f64;
-        let threshold = mean_abs * 0.1; // Small values -> 0
-
-        let quantized: Vec<f64> = data
+        let n = data.len().max(1) as f64;
+        let mut g = data.iter().map(|x| x.abs()).sum::<f64>() / n;
+        if !g.is_finite() {
+            // The sum overflowed: add up shares of the largest instead.
+            let m = largest(data);
+            g = data.iter().map(|x| (x / m).abs()).sum::<f64>() / n * m;
+        }
+        if g == 0.0 {
+            return (vec![0.0; data.len()], 0.0);
+        }
+        // x / g rounds to zero below g / 2 and is held to 1 from there on, so one
+        // comparison does both.
+        let half = 0.5 * g;
+        let codes = data
             .iter()
             .map(|&x| {
-                if x.abs() < threshold {
+                if x.abs() < half {
                     0.0
-                } else if x > 0.0 {
-                    1.0
                 } else {
-                    -1.0
+                    1f64.copysign(x)
                 }
             })
             .collect();
-
-        let mse: f64 = data
-            .iter()
-            .zip(quantized.iter())
-            .map(|(o, q)| (o - q).powi(2))
-            .sum::<f64>()
-            / data.len().max(1) as f64;
-
-        (quantized, mse)
+        (codes, g)
     }
 
-    /// Polar coordinate quantization (PolarQuant style).
-    ///
-    /// Preserves unit norm exactly via polar coordinate quantization.
+    /// Angle coding. Pairs of values become a radius and an angle, pairs of radii do the
+    /// same, and so on until one radius is left: the length, returned as the scale. Each
+    /// angle is rounded to `bits` bits and `data` is rebuilt from a radius of 1.
     fn quantize_polar(&self, data: &[f64]) -> (Vec<f64>, f64) {
-        let n = data.len();
-        if n < 2 {
-            return (data.to_vec(), 0.0);
+        let m = largest(data);
+        if m == 0.0 {
+            return (vec![0.0; data.len()], 0.0);
         }
+        let count = 2f64.powi(i32::from(self.bits));
 
-        // Compute current norm
-        let norm: f64 = data.iter().map(|x| x * x).sum::<f64>().sqrt();
-        if norm < 1e-10 {
-            return (vec![1.0], 0.0);
+        let mut radii: Vec<f64> = data.iter().map(|x| x / m).collect();
+        if radii.len() % 2 == 1 {
+            radii.push(0.0);
         }
+        // For each level: how many radii went in, and the rounded angles of the pairs.
+        let mut levels: Vec<(usize, Vec<f64>)> = Vec::new();
+        while radii.len() > 1 {
+            let first = levels.is_empty();
+            let angles = radii
+                .chunks_exact(2)
+                .map(|p| {
+                    let angle = p[1].atan2(p[0]);
+                    if first {
+                        // All the way round, with 0 and pi among the values.
+                        let step = std::f64::consts::TAU / count;
+                        (angle / step).round() * step
+                    } else {
+                        // Both radii are positive: a quarter turn, at the middle of
+                        // each of `count` equal parts.
+                        let step = std::f64::consts::FRAC_PI_2 / count;
+                        ((angle / step).floor().min(count - 1.0) + 0.5) * step
+                    }
+                })
+                .collect();
+            levels.push((radii.len(), angles));
+            // A radius without a partner goes up a level as it is.
+            radii = radii
+                .chunks(2)
+                .map(|p| if p.len() == 2 { p[0].hypot(p[1]) } else { p[0] })
+                .collect();
+        }
+        let length = radii[0];
 
-        // Normalize first
-        let normalized: Vec<f64> = data.iter().map(|&x| x / norm).collect();
-
-        // Convert to polar coordinates for each pair
-        let mut quantized = vec![0.0; n];
-
-        for i in (0..n).step_by(2) {
-            if i + 1 < n {
-                let (q0, q1) = self.quantize_polar_pair(normalized[i], normalized[i + 1]);
-                quantized[i] = q0;
-                quantized[i + 1] = q1;
-            } else {
-                // Odd dimension - snap to nearest Pythagorean ratio
-                quantized[i] = self.snap_to_pythagorean(normalized[i]);
+        let mut unit = vec![1.0];
+        for (children, angles) in levels.iter().rev() {
+            let mut next = Vec::with_capacity(*children);
+            for (&r, &angle) in unit.iter().zip(angles) {
+                next.push(r * angle.cos());
+                next.push(r * angle.sin());
             }
+            next.extend_from_slice(&unit[angles.len()..]);
+            debug_assert_eq!(next.len(), *children);
+            unit = next;
         }
+        unit.truncate(data.len());
 
-        // Re-normalize to ensure exact unit norm
-        let q_norm: f64 = quantized.iter().map(|x| x * x).sum::<f64>().sqrt();
-        if q_norm > 1e-10 {
-            quantized = quantized.iter().map(|&x| x / q_norm).collect();
-        }
-
-        let mse: f64 = normalized
-            .iter()
-            .zip(quantized.iter())
-            .map(|(o, q)| (o - q).powi(2))
-            .sum::<f64>()
-            / n as f64;
-
-        (quantized, mse)
+        (unit, length * m)
     }
 
-    /// Quantize a 2D point using polar coordinates.
-    fn quantize_polar_pair(&self, x: f64, y: f64) -> (f64, f64) {
-        // Convert to angle
-        let angle = y.atan2(x);
-
-        // Snap angle to nearest Pythagorean angle
-        let snapped_angle = self.snap_angle_to_pythagorean(angle);
-
-        // Convert back to Cartesian (unit norm preserved)
-        (snapped_angle.cos(), snapped_angle.sin())
-    }
-
-    /// Snap an angle to the nearest Pythagorean angle.
-    fn snap_angle_to_pythagorean(&self, angle: f64) -> f64 {
-        // Angles corresponding to common Pythagorean triples
-        let pythagorean_angles: &[f64] = &[
-            0.0,
-            std::f64::consts::FRAC_PI_2,
-            std::f64::consts::PI,
-            -std::f64::consts::FRAC_PI_2,
-            // 3-4-5 triangle: atan(4/3) ≈ 0.927 radians
-            (4.0_f64 / 3.0).atan(),
-            (3.0_f64 / 4.0).atan(),
-            // 5-12-13 triangle
-            (12.0_f64 / 5.0).atan(),
-            (5.0_f64 / 12.0).atan(),
-            // 8-15-17 triangle
-            (15.0_f64 / 8.0).atan(),
-            (8.0_f64 / 15.0).atan(),
-            // 45 degrees
-            std::f64::consts::FRAC_PI_4,
-            // 30 degrees
-            std::f64::consts::FRAC_PI_6,
-            // 60 degrees
-            std::f64::consts::FRAC_PI_3,
-        ];
-
-        let mut best = angle;
-        let mut min_diff = f64::MAX;
-
-        for &pyth_angle in pythagorean_angles {
-            // Handle angle wrapping
-            let diff = ((angle - pyth_angle).abs() % std::f64::consts::TAU)
-                .min((pyth_angle - angle).abs() % std::f64::consts::TAU);
-            if diff < min_diff {
-                min_diff = diff;
-                best = pyth_angle;
-            }
-        }
-
-        best
-    }
-
-    /// Turbo quantization (TurboQuant style).
-    ///
-    /// Near-optimal distortion: D(b,d) ≤ 2.7 · D*(b,d)
+    /// Evenly spaced levels, `2^bits` of them, from the least value to the greatest.
     fn quantize_turbo(&self, data: &[f64]) -> (Vec<f64>, f64) {
-        let n = data.len();
-        if n == 0 {
-            return (vec![], 0.0);
+        let m = largest(data);
+        let min = data.iter().fold(f64::INFINITY, |a, x| a.min(x / m));
+        let max = data.iter().fold(f64::NEG_INFINITY, |a, x| a.max(x / m));
+        let range = max - min;
+        // One value only (or none, or all zero): nothing to round.
+        if m == 0.0 || range <= 0.0 {
+            return (data.to_vec(), 1.0);
         }
+        let steps = 2f64.powi(i32::from(self.bits)) - 1.0;
 
-        // Compute statistics
-        let min_val = data.iter().cloned().fold(f64::INFINITY, f64::min);
-        let max_val = data.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
-        let range = max_val - min_val;
-
-        if range < 1e-10 {
-            return (vec![min_val; n], 0.0);
-        }
-
-        // Number of quantization levels
-        let levels = (1 << self.bits) as f64; // 2^bits
-
-        // Quantize each value
-        let quantized: Vec<f64> = data
+        let quantized = data
             .iter()
-            .map(|&x| {
-                // Scale to [0, levels-1]
-                let scaled = ((x - min_val) / range * (levels - 1.0)).round();
-                // Snap to Pythagorean ratio if close
-                let snapped = self.snap_to_pythagorean(scaled / (levels - 1.0));
-                // Scale back
-                min_val + snapped * range
+            .map(|x| {
+                let k = ((x / m - min) / range * steps).round();
+                (min + k / steps * range) * m
             })
             .collect();
 
-        let mse: f64 = data
-            .iter()
-            .zip(quantized.iter())
-            .map(|(o, q)| (o - q).powi(2))
-            .sum::<f64>()
-            / n as f64;
-
-        (quantized, mse)
+        (quantized, 1.0)
     }
 
-    /// Hybrid quantization - combines best aspects of all modes.
-    fn quantize_hybrid(&self, data: &[f64]) -> (Vec<f64>, f64) {
-        let mode = self.select_mode(data);
-        match mode {
-            QuantizationMode::Ternary => self.quantize_ternary(data),
-            QuantizationMode::Polar => self.quantize_polar(data),
-            QuantizationMode::Turbo => self.quantize_turbo(data),
-            QuantizationMode::Hybrid => self.quantize_turbo(data), // Default to Turbo
-        }
-    }
-
-    /// Snap a value to the nearest Pythagorean ratio.
+    /// Snap a value to the nearest of a short list of Pythagorean ratios: 0, 1 and the
+    /// two legs over the hypotenuse of the triples with hypotenuse 5, 13, 17, 25, 29 and
+    /// 41, with the sign of `value`.
     ///
-    /// Pythagorean ratios are of the form a/c or b/c where a² + b² = c².
+    /// Beyond -1 and 1 the answer is -1 or 1. NaN and infinities come back unchanged.
     pub fn snap_to_pythagorean(&self, value: f64) -> f64 {
-        // Common Pythagorean ratios from primitive triples
         let pythagorean_ratios: &[f64] = &[
             0.0,
             1.0,
@@ -427,73 +386,65 @@ impl PythagoreanQuantizer {
             21.0 / 29.0,
             9.0 / 41.0,
             40.0 / 41.0,
-            0.5,
-            0.7071067811865476, // sqrt(2)/2
         ];
 
-        let mut best = value;
+        let size = value.abs();
+        let mut best = size;
         let mut min_dist = f64::MAX;
 
         for &ratio in pythagorean_ratios {
-            let dist = (value - ratio).abs();
+            let dist = (size - ratio).abs();
             if dist < min_dist {
                 min_dist = dist;
                 best = ratio;
             }
         }
 
-        best
+        best.copysign(value)
     }
 
-    /// Snap to Pythagorean lattice with explicit rational representation.
+    /// Snap to the nearest Pythagorean ratio with a denominator up to `max_denominator`.
     ///
-    /// # Arguments
-    ///
-    /// * `value` - Value to snap
-    /// * `max_denominator` - Maximum denominator for rational approximation
+    /// The ratios are 0, 1 and a / c where a*a + b*b = c*c, with either sign. The search
+    /// takes time in the square of `max_denominator`.
     ///
     /// # Returns
     ///
-    /// Tuple of (snapped_value, numerator, denominator)
+    /// Tuple of (snapped_value, numerator, denominator). A NaN or infinite `value`
+    /// comes back unchanged, with a denominator of 1.
     pub fn snap_to_lattice(&self, value: f64, max_denominator: usize) -> (f64, i64, u64) {
-        // Find best rational approximation with Pythagorean constraint
-        let mut best_val = value;
-        let mut best_num = value.round() as i64;
-        let mut best_den = 1u64;
-        let mut best_err = f64::MAX;
+        if !value.is_finite() {
+            return (value, value.round() as i64, 1);
+        }
+        let size = value.abs();
+        // 0/1 and 1/1 first; after them only a strictly nearer ratio wins, so the
+        // smallest denominator is kept.
+        let mut best = (0.0, 0u64, 1u64);
+        if (size - 1.0).abs() < size {
+            best = (1.0, 1, 1);
+        }
 
-        // Check Pythagorean triples up to max_denominator
-        for c in 2..=max_denominator {
+        for c in 2..=max_denominator as u64 {
             for a in 1..c {
-                let b_sq = (c * c - a * a) as f64;
-                if b_sq > 0.0 {
-                    let b = b_sq.sqrt() as usize;
-                    if b * b == (c * c - a * a) {
-                        // This is a valid Pythagorean triple
-                        let ratio_a = a as f64 / c as f64;
-                        let ratio_b = b as f64 / c as f64;
-
-                        let err_a = (value - ratio_a).abs();
-                        if err_a < best_err {
-                            best_err = err_a;
-                            best_val = ratio_a;
-                            best_num = a as i64;
-                            best_den = c as u64;
-                        }
-
-                        let err_b = (value - ratio_b).abs();
-                        if err_b < best_err {
-                            best_err = err_b;
-                            best_val = ratio_b;
-                            best_num = b as i64;
-                            best_den = c as u64;
+                let b_sq = u128::from(c) * u128::from(c) - u128::from(a) * u128::from(a);
+                let b = isqrt(b_sq);
+                if b * b == b_sq {
+                    for leg in [a, b as u64] {
+                        let ratio = leg as f64 / c as f64;
+                        if (size - ratio).abs() < (size - best.0).abs() {
+                            best = (ratio, leg, c);
                         }
                     }
                 }
             }
         }
 
-        (best_val, best_num, best_den)
+        let (ratio, num, den) = best;
+        if value < 0.0 && num > 0 {
+            (-ratio, -(num as i64), den)
+        } else {
+            (ratio, num as i64, den)
+        }
     }
 
     /// Check if unit norm is preserved within tolerance.
@@ -542,22 +493,18 @@ impl Rational {
         self.num as f64 / self.den as f64
     }
 
-    /// Check if this is a Pythagorean ratio (part of a Pythagorean triple).
+    /// Whether `num*num + b*b = den*den` for a whole number b. The sign of `num` does
+    /// not matter, and 0 and 1 count.
     pub fn is_pythagorean(&self) -> bool {
-        // Check if numerator² + something² = denominator²
-        let a = self.num.unsigned_abs() as u64;
-        let c = self.den;
+        let a = u128::from(self.num.unsigned_abs());
+        let c = u128::from(self.den);
 
-        if c == 0 {
-            return false;
-        }
-
-        if a > c {
+        if c == 0 || a > c {
             return false;
         }
 
         let b_sq = c * c - a * a;
-        let b = (b_sq as f64).sqrt() as u64;
+        let b = isqrt(b_sq);
         b * b == b_sq
     }
 }
