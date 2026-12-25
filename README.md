@@ -238,6 +238,23 @@ let written: u32 = code.encode([1.0, 0.0, 0.2, 0.0]).unwrap();
 
 [docs/GOLDEN.md](docs/GOLDEN.md) has the details, and [the paper](https://github.com/SuperInstance/plato-papers/blob/master/golden-geometry-paper.md) the experiments, with a long list of what did not work.
 
+### Whole numbers for a control loop
+
+`fixed` is for loops that must give the same bits on every machine, on a microcontroller without floats, or backwards:
+
+```rust
+use constraint_theory_core::fixed::{Angle, Fix};
+
+let course = Angle::turns(10, 360).unwrap();
+let heading = Angle::turns(350, 360).unwrap();
+let off = heading.to(course);                        // the short way, over north: 20 degrees
+let gain = Fix::<30>::ratio(3, 2).unwrap();
+let rudder = off.to::<30>().unwrap().mul(gain);      // Some(..), rounded once, or None if it does not fit
+assert!((rudder.unwrap().to_f64() * 180.0 - 30.0).abs() < 1e-6);
+```
+
+It is **not** for less drift. A 64-bit float drifts less than 16 places do, and [docs/FIXED.md](docs/FIXED.md) has the tables, losing rows included. The rule is [two pages](docs/NUMBER-FORMAT.md), and there is [a version in C](c/fixed.h).
+
 ## Benchmarks
 
 Measured with `cargo bench` (the criterion suite at
