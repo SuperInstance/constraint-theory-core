@@ -220,6 +220,24 @@ let (quantized, _) = manifold.snap(project_to_2d(&embedding));
 | **Quantization** | `PythagoreanQuantizer` with four modes: Ternary `{−1, 0, 1}` (BitNet-style, for LLM weights), Polar (unit norm to rounding, for embeddings), Turbo (uniform levels, for vector DBs), and Hybrid (auto-select). Polar calls `atan2`, `sin` and `cos`, so it is **not** bit-reproducible across maths libraries. |
 | **Hidden dimensions** | Lift a 2D point into Rⁿ⁺ᵏ to encode constraints; the number of extra dimensions needed for precision ε is `k = ⌈log₂(1/ε)⌉`. |
 
+### In space
+
+`golden` carries the idea into three dimensions by way of the icosahedron and the dodecahedron, whose corners and turns are whole numbers in 1 and the golden ratio:
+
+```rust
+use constraint_theory_core::golden::{Cell, TurnCode};
+
+// An address for a direction, found with whole numbers only:
+// the same on every machine and in every language.
+let cell = Cell::of([3, -4, 12], 20).unwrap();
+
+// A rotation in 32 bits, off by at most 0.108 degrees.
+let code = TurnCode::new(32).unwrap();
+let written: u32 = code.encode([1.0, 0.0, 0.2, 0.0]).unwrap();
+```
+
+[docs/GOLDEN.md](docs/GOLDEN.md) has the details, and [the paper](https://github.com/SuperInstance/plato-papers/blob/master/golden-geometry-paper.md) the experiments, with a long list of what did not work.
+
 ## Benchmarks
 
 Measured with `cargo bench` (the criterion suite at
@@ -325,7 +343,7 @@ triples.)
 
 | Limitation | Why | Impact |
 |---|---|---|
-| **2D only** | Pythagorean triples live on the unit circle, which is a 2D object. | Not directly suitable for 3D; you'd project to 2D first or use a per-axis scheme. |
+| **Triples are 2D** | Pythagorean triples live on the unit circle, which is a 2D object. | For directions and rotations in space there is the separate `golden` module: exact cell addresses and a compact rotation code. It does not snap to exact fractions. |
 | **Finite lattice** | You can only land on a point the manifold precomputed. | At density 200 the ~65k states are ~0.006° apart on average, but the gaps next to the axes are much wider: the worst-case error is ~0.14° (`max_angular_error`). Higher density = finer resolution, more memory (see table above). |
 | **Quantization noise** | Snapping moves the input to the nearest lattice point; the input is rarely *on* a point. | Always check the returned `noise` value; if it's high, your input sat between lattice points and the snap may not mean what you want. |
 | **SIMD batch is a linear search** | `snap_batch_simd` compares each input with every point. | It agrees with the scalar path bit for bit, but use `snap_batch` unless your lattice is very small. |
