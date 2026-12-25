@@ -118,7 +118,7 @@ exact point to this input?" by looking at a few of them. "Nearest" is judged in
 cargo add constraint-theory-core
 ```
 
-Use 0.2.0 or later: 0.1.1 does not always snap to the nearest point. See [Limitations](#limitations-honest-ones).
+Use 0.3.0 or later: before it, the quantizer modes give wrong results, and 0.1.1 does not always snap to the nearest point. See [Limitations](#limitations-honest-ones).
 
 Zero runtime dependencies (`[dependencies]` in `Cargo.toml` is empty; `rand`
 and `criterion` are dev-dependencies used only by tests and benchmarks). The
@@ -126,7 +126,7 @@ crate is `#![deny(missing_docs)]` at the root — every public item is
 documented. The only `unsafe` code in the crate lives in `src/simd.rs`, where
 it wraps AVX2 intrinsics behind a safe public API (`snap_batch_simd`); every
 other module is plain safe Rust. Published on [crates.io](https://crates.io/crates/constraint-theory-core)
-(use 0.2.0 or later), with API docs rendered at [docs.rs](https://docs.rs/constraint-theory-core).
+(use 0.3.0 or later), with API docs rendered at [docs.rs](https://docs.rs/constraint-theory-core).
 
 ## Verify it works
 
@@ -413,7 +413,7 @@ cargo fmt && cargo clippy -- -D warnings && cargo test
   author={SuperInstance},
   year={2025},
   url={https://github.com/SuperInstance/constraint-theory-core},
-  version={0.2.0}
+  version={0.3.0}
 }
 ```
 
