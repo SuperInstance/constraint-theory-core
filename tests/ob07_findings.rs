@@ -375,7 +375,7 @@ fn f08_metadata_and_readme_present_csp() {
     );
     assert!(readme.contains("nqueens_problem"));
     assert!(readme.contains("try_solve_sudoku"));
-    assert!(readme.contains("Latest release: **0.3.2**"));
+    assert!(readme.contains("Latest release: **0.3.3**"));
 }
 
 /// F9: SolverStats::backtracks counts leaf rejections, not only FC wipeouts.

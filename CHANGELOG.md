@@ -10,6 +10,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 > described below, `0.1.1` fixed them but does not always snap to the nearest point, and `0.2.0` does.
 > The quantizer modes give wrong results before `0.3.0`.
 
+## [0.3.3] - 2026-12-30
+
+Metadata-only release. crates.io keywords, categories and homepage are immutable
+per published version, so the refreshed discoverability metadata needed a new release.
+No source file, public API, behaviour or test expectation changed.
+
+### Changed
+- keywords: csp, constraint-solver, sudoku, n-queens, graph-coloring
+  (the solver is what a searcher looks for; geometry and floating-point described
+  only the snapping half of the crate).
+- categories: algorithms, science::robotics, game-development, mathematics.
+- homepage: now points at the crates.io crate page rather than the GitHub repository.
+
 ## [0.3.2] - 2026-12-30
 
 Fixes from the ob-07 outside-builder review (`constraint-solver-bench`, findings F1-F10).

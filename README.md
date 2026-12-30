@@ -4,10 +4,11 @@
 
 ## Version history
 
-Latest release: **0.3.2** — [docs.rs](https://docs.rs/constraint-theory-core) · [source](https://github.com/SuperInstance/constraint-theory-core) · [CHANGELOG](CHANGELOG.md)
+Latest release: **0.3.3** — [docs.rs](https://docs.rs/constraint-theory-core) · [source](https://github.com/SuperInstance/constraint-theory-core) · [CHANGELOG](CHANGELOG.md)
 
 | Version | Released | What changed |
 |---|---|---|
+| 0.3.3 | 2026-12-30 | Metadata only (crates.io metadata is immutable per release): keywords, categories and homepage refreshed; no code, API or behaviour change. |
 | 0.3.2 | 2026-12-30 | CSP fixes: real `queen_diag` diagonals encoded as pairwise binary constraints (AC-3/FC prune them), honoured `SolverConfig` flags, empty graph + isolated vertices (`graph_coloring_problem_n` / `solve_graph_coloring_n`), `try_` Sudoku API, AC-3 unary pruning, `backtracks` counts leaf failures; docs/metadata now present the CSP solver. |
 | 0.3.1 | 2026-12-25 | README: install instructions, the latest version, and a version history. |
 | 0.3.0 | 2026-12-25 | Snap results do not change: every lookup returns the same bits as 0.2.0. **Every mode of `PythagoreanQuantizer` returns different numbers th |
@@ -495,7 +496,7 @@ cargo fmt && cargo clippy -- -D warnings && cargo test
   author={SuperInstance},
   year={2025},
   url={https://github.com/SuperInstance/constraint-theory-core},
-  version={0.3.2}
+  version={0.3.3}
 }
 ```
 
