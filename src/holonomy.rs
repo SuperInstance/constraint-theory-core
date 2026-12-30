@@ -38,8 +38,6 @@
 //! assert!(result.is_identity());
 //! ```
 
-use std::f64;
-
 /// A 3x3 rotation matrix representing a transformation.
 pub type RotationMatrix = [[f64; 3]; 3];
 
@@ -100,10 +98,10 @@ fn matrix_multiply(a: &RotationMatrix, b: &RotationMatrix) -> RotationMatrix {
 /// Compute the Frobenius norm of a matrix's deviation from identity.
 fn deviation_from_identity(matrix: &RotationMatrix) -> f64 {
     let mut sum = 0.0;
-    for i in 0..3 {
-        for j in 0..3 {
+    for (i, row) in matrix.iter().enumerate() {
+        for (j, &value) in row.iter().enumerate() {
             let expected = if i == j { 1.0 } else { 0.0 };
-            let diff = matrix[i][j] - expected;
+            let diff = value - expected;
             sum += diff * diff;
         }
     }
@@ -409,7 +407,7 @@ mod tests {
         let ry = rotation_y(std::f64::consts::FRAC_PI_2);
 
         // A cycle that returns to identity
-        let cycle = vec![rx.clone(), ry.clone(), ry.clone(), rx.clone()];
+        let cycle = vec![rx, ry, ry, rx];
         let result = compute_holonomy(&cycle);
 
         // Should be close to identity (allowing numerical error)
@@ -424,7 +422,7 @@ mod tests {
     fn test_full_rotation() {
         // Two 180-degree rotations around the same axis should return to identity
         let rz = rotation_z(std::f64::consts::PI);
-        let cycle = vec![rz.clone(), rz];
+        let cycle = vec![rz, rz];
         let result = compute_holonomy(&cycle);
 
         // Should be identity (within numerical tolerance)

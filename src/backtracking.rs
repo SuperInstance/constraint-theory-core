@@ -1,6 +1,7 @@
-#![allow(missing_docs)]
-
-/// Backtracking search with heuristics (MRV, LCV, FC, AC-3/MAC).
+//! Backtracking search with heuristics (MRV, LCV, FC, AC-3/MAC).
+//!
+//! [`solve_with_stats`] dispatches on [`SolverConfig`]. All strategies return a complete
+//! assignment; `Nary` constraints are checked only at leaves.
 use crate::ac3;
 use crate::csp::{Constraint::Binary, ConstraintProblem, SolverConfig, SolverStats};
 use std::collections::HashMap;
@@ -13,7 +14,7 @@ pub fn solve_bt(problem: &ConstraintProblem) -> Option<HashMap<usize, i64>> {
     let mut stats = SolverStats::new();
     let mut domains: Vec<Domain> = problem.variables.iter().map(|v| v.domain.clone()).collect();
     let order: Vec<usize> = (0..problem.var_count()).collect();
-    backtrack(problem, &mut domains, &order, 0, &mut stats)
+    backtrack(problem, &mut domains, &order, 0, &mut stats, false)
 }
 
 /// Solve with MRV heuristic.
@@ -23,7 +24,7 @@ pub fn solve_bt_mrv(problem: &ConstraintProblem) -> Option<HashMap<usize, i64>> 
     backtrack_mrv(problem, &mut domains, &mut stats)
 }
 
-/// Solve with forward checking (maintains arc consistency at each node).
+/// Solve with forward checking (root AC-3, MRV, forward checking and LCV value ordering).
 pub fn solve_bt_fc(problem: &ConstraintProblem) -> Option<HashMap<usize, i64>> {
     let mut stats = SolverStats::new();
     let mut domains: Vec<Domain> = problem.variables.iter().map(|v| v.domain.clone()).collect();
@@ -31,10 +32,10 @@ pub fn solve_bt_fc(problem: &ConstraintProblem) -> Option<HashMap<usize, i64>> {
     if !ac3::enforce_ac3(problem, &mut domains) {
         return None;
     }
-    backtrack_mrv_fc(problem, &mut domains, &mut stats)
+    backtrack_mrv_fc(problem, &mut domains, &mut stats, true)
 }
 
-/// Solve with Maintaining Arc Consistency (MAC).
+/// Solve with Maintaining Arc Consistency (MAC): root AC-3 and AC-3 at every node.
 pub fn solve_bt_mac(problem: &ConstraintProblem) -> Option<HashMap<usize, i64>> {
     let mut stats = SolverStats::new();
     let mut domains: Vec<Domain> = problem.variables.iter().map(|v| v.domain.clone()).collect();
@@ -44,7 +45,15 @@ pub fn solve_bt_mac(problem: &ConstraintProblem) -> Option<HashMap<usize, i64>> 
     backtrack_mac(problem, &mut domains, &mut stats)
 }
 
-/// Collect solver stats for a run.
+/// Collect solver stats for a run, honouring every flag of `config`.
+///
+/// - `use_ac3` runs AC-3 once at the root.
+/// - `use_mrv` selects MRV variable ordering; when `false`, variables are assigned in
+///   declaration order.
+/// - `use_forward_checking` prunes unassigned neighbour domains after each assignment;
+///   honoured with or without `use_mrv`.
+/// - `use_lcv` orders values by least-constraining; when `false`, values are tried in
+///   domain order.
 pub fn solve_with_stats(
     problem: &ConstraintProblem,
     config: &SolverConfig,
@@ -62,14 +71,19 @@ pub fn solve_with_stats(
     }
 
     let result = if config.use_mrv && config.use_forward_checking {
-        backtrack_mrv_fc(problem, &mut domains, &mut stats)
+        backtrack_mrv_fc(problem, &mut domains, &mut stats, config.use_lcv)
     } else if config.use_mrv {
-        // Keep domains for MRV; no FC
-        // We'll use the order-based approach with reordered variable picking
-        backtrack_mrv_no_fc(problem, &mut domains, &mut stats)
+        backtrack_mrv_no_fc(problem, &mut domains, &mut stats, config.use_lcv)
     } else {
         let order: Vec<usize> = (0..problem.var_count()).collect();
-        backtrack(problem, &mut domains, &order, 0, &mut stats)
+        backtrack(
+            problem,
+            &mut domains,
+            &order,
+            0,
+            &mut stats,
+            config.use_forward_checking,
+        )
     };
 
     stats.elapsed = start.elapsed();
@@ -77,6 +91,10 @@ pub fn solve_with_stats(
 }
 
 // ---- Internal backtrack drivers ----
+//
+// Backtrack counting convention: `backtracks` is incremented once for every value
+// trial that is abandoned, including leaf rejections (a recursive call returning
+// `None`). `complete` itself does not touch stats.
 
 /// The assignment, once no domain has a choice left. `None` if a domain is empty or a
 /// constraint is broken.
@@ -89,23 +107,41 @@ fn complete(problem: &ConstraintProblem, domains: &[Domain]) -> Option<HashMap<u
     problem.is_satisfied(&result).then_some(result)
 }
 
-/// Simple chronological backtracking.
+/// Order the values of `var` by least-constraining (fewest conflicts) when `use_lcv`.
+fn ordered_values(
+    problem: &ConstraintProblem,
+    domains: &[Domain],
+    var: usize,
+    use_lcv: bool,
+    allow_lcv: bool,
+) -> Vec<i64> {
+    if use_lcv && allow_lcv {
+        let mut scored: Vec<(i64, usize)> = domains[var]
+            .iter()
+            .map(|&v| {
+                let conflicts = count_conflicts(problem, domains, var, v);
+                (v, conflicts)
+            })
+            .collect();
+        scored.sort_by_key(|&(_, c)| c);
+        scored.into_iter().map(|(v, _)| v).collect()
+    } else {
+        domains[var].clone()
+    }
+}
+
+/// Simple chronological backtracking, optionally with forward checking.
 fn backtrack(
     problem: &ConstraintProblem,
     domains: &mut [Domain],
     order: &[usize],
     idx: usize,
     stats: &mut SolverStats,
+    use_fc: bool,
 ) -> Option<HashMap<usize, i64>> {
     if idx == order.len() {
-        // Full assignment — verify all constraints
-        let result: HashMap<usize, i64> = (0..problem.var_count())
-            .map(|i| (i, domains[i][0]))
-            .collect();
-        if problem.is_satisfied(&result) {
-            return Some(result);
-        }
-        return None;
+        // Full assignment — verify all constraints. The caller counts the failure.
+        return complete(problem, domains);
     }
 
     let var = order[idx];
@@ -116,12 +152,39 @@ fn backtrack(
             stats.backtracks += 1;
             continue;
         }
+        let saved_domains: Vec<Domain> = if use_fc { domains.to_vec() } else { Vec::new() };
         let saved = domains[var].clone();
         domains[var] = vec![val];
-        if let Some(rest) = backtrack(problem, domains, order, idx + 1, stats) {
-            return Some(rest);
+
+        let mut consistent = true;
+        if use_fc {
+            for neighbor in 0..domains.len() {
+                if neighbor == var || domains[neighbor].len() <= 1 {
+                    continue;
+                }
+                forward_check(problem, domains, var, neighbor);
+                stats.propagations += 1;
+                if domains[neighbor].is_empty() {
+                    consistent = false;
+                    break;
+                }
+            }
         }
-        domains[var] = saved;
+
+        if consistent {
+            if let Some(rest) = backtrack(problem, domains, order, idx + 1, stats, use_fc) {
+                return Some(rest);
+            }
+        }
+        stats.backtracks += 1;
+
+        if use_fc {
+            for (d, s) in domains.iter_mut().zip(saved_domains.iter()) {
+                *d = s.clone();
+            }
+        } else {
+            domains[var] = saved;
+        }
     }
     None
 }
@@ -158,6 +221,7 @@ fn backtrack_mrv(
             result.insert(var, val);
             return Some(result);
         }
+        stats.backtracks += 1;
 
         domains[var] = saved;
     }
@@ -169,6 +233,7 @@ fn backtrack_mrv_fc(
     problem: &ConstraintProblem,
     domains: &mut [Domain],
     stats: &mut SolverStats,
+    use_lcv: bool,
 ) -> Option<HashMap<usize, i64>> {
     let unassigned: Vec<usize> = (0..domains.len())
         .filter(|&i| domains[i].len() > 1)
@@ -179,26 +244,13 @@ fn backtrack_mrv_fc(
     }
 
     let var = *unassigned.iter().min_by_key(|&&i| domains[i].len())?;
-    let values = if unassigned.len() > 1 {
-        // LCV: order values by least-constraining
-        let mut scored: Vec<(i64, usize)> = domains[var]
-            .iter()
-            .map(|&v| {
-                let conflicts = count_conflicts(problem, domains, var, v);
-                (v, conflicts)
-            })
-            .collect();
-        scored.sort_by_key(|&(_, c)| c);
-        scored.into_iter().map(|(v, _)| v).collect()
-    } else {
-        domains[var].clone()
-    };
+    let values = ordered_values(problem, domains, var, use_lcv, unassigned.len() > 1);
 
     for &val in &values {
         stats.nodes_visited += 1;
 
         // Save state
-        let saved_domains: Vec<Domain> = domains.iter().map(|d| d.clone()).collect();
+        let saved_domains: Vec<Domain> = domains.to_vec();
 
         // Assign var = val
         domains[var] = vec![val];
@@ -209,24 +261,21 @@ fn backtrack_mrv_fc(
             if *neighbor == var {
                 continue;
             }
-            let saved_neighbor = domains[*neighbor].clone();
-            let revised = forward_check(problem, domains, var, *neighbor);
+            forward_check(problem, domains, var, *neighbor);
             stats.propagations += 1;
-            if revised && domains[*neighbor].is_empty() {
+            if domains[*neighbor].is_empty() {
                 consistent = false;
-                domains[*neighbor] = saved_neighbor;
                 break;
             }
         }
 
         if consistent {
-            if let Some(mut result) = backtrack_mrv_fc(problem, domains, stats) {
+            if let Some(mut result) = backtrack_mrv_fc(problem, domains, stats, use_lcv) {
                 result.insert(var, val);
                 return Some(result);
             }
-        } else {
-            stats.backtracks += 1;
         }
+        stats.backtracks += 1;
 
         // Restore
         for (d, s) in domains.iter_mut().zip(saved_domains.iter()) {
@@ -241,6 +290,7 @@ fn backtrack_mrv_no_fc(
     problem: &ConstraintProblem,
     domains: &mut [Domain],
     stats: &mut SolverStats,
+    use_lcv: bool,
 ) -> Option<HashMap<usize, i64>> {
     let unassigned: Vec<usize> = (0..domains.len())
         .filter(|&i| domains[i].len() > 1)
@@ -251,8 +301,9 @@ fn backtrack_mrv_no_fc(
     }
 
     let var = *unassigned.iter().min_by_key(|&&i| domains[i].len())?;
+    let values = ordered_values(problem, domains, var, use_lcv, unassigned.len() > 1);
 
-    for &val in &domains[var].clone() {
+    for &val in &values {
         stats.nodes_visited += 1;
         if !problem.is_consistent(&[(var, val)]) {
             stats.backtracks += 1;
@@ -262,10 +313,11 @@ fn backtrack_mrv_no_fc(
         let saved = domains[var].clone();
         domains[var] = vec![val];
 
-        if let Some(mut result) = backtrack_mrv_no_fc(problem, domains, stats) {
+        if let Some(mut result) = backtrack_mrv_no_fc(problem, domains, stats, use_lcv) {
             result.insert(var, val);
             return Some(result);
         }
+        stats.backtracks += 1;
 
         domains[var] = saved;
     }
@@ -291,7 +343,7 @@ fn backtrack_mac(
     for &val in &domains[var].clone() {
         stats.nodes_visited += 1;
 
-        let saved_domains: Vec<Domain> = domains.iter().map(|d| d.clone()).collect();
+        let saved_domains: Vec<Domain> = domains.to_vec();
         domains[var] = vec![val];
 
         stats.propagations += 1;
@@ -300,9 +352,8 @@ fn backtrack_mac(
                 result.insert(var, val);
                 return Some(result);
             }
-        } else {
-            stats.backtracks += 1;
         }
+        stats.backtracks += 1;
 
         for (d, s) in domains.iter_mut().zip(saved_domains.iter()) {
             *d = s.clone();

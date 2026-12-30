@@ -1,18 +1,18 @@
-#![allow(missing_docs)]
-
-/// Built-in puzzle definitions and solvers.
+//! Built-in puzzle definitions and solvers.
 use crate::backtracking;
 #[cfg(test)]
 use crate::csp::SolverConfig;
 use crate::csp::{Constraint, ConstraintProblem, Variable};
 use std::collections::HashMap;
 
-/// N-Queens diagonal check: |v[i] - v[j]| != |i - j| for all i != j.
-/// Fn pointer, no captures needed — row indices come from array position.
+/// N-Queens diagonal check: `|v[i] - v[j]| != |i - j|` for all `i != j`.
+///
+/// Values are interpreted in index order (value at index `i` is the column of row `i`).
+/// Returns `true` for fewer than two values (no pair to violate).
 pub fn nqueens_diag_check(vals: &[i64]) -> bool {
     for i in 0..vals.len() {
         for j in (i + 1)..vals.len() {
-            if (vals[i] - vals[j]).abs() == (i as i64 - j as i64).abs() {
+            if vals[i].abs_diff(vals[j]) == (j - i) as u64 {
                 return false;
             }
         }
@@ -21,24 +21,20 @@ pub fn nqueens_diag_check(vals: &[i64]) -> bool {
 }
 
 /// Build an N-Queens problem.
-/// Uses binary != for rows and a single Nary for all diagonal checks.
+///
+/// Variables `Q0..Qn-1` take columns `1..=n`. Rows are all-different (pairwise `!=`)
+/// and diagonals are pairwise binary `|q_i - q_j| != |i - j|` constraints from
+/// [`ConstraintProblem::queen_diag`], so AC-3 and forward checking prune diagonal
+/// attacks incrementally. For `n > 65` the pairs more than 64 rows apart are additionally
+/// covered by a leaf-only all-pairs [`Constraint::Nary`].
 pub fn nqueens_problem(n: usize) -> ConstraintProblem {
     let mut vars = Vec::new();
-    let mut cs = Vec::new();
     for i in 0..n {
         vars.push(Variable::range(&format!("Q{}", i), 1, n as i64));
     }
     let idxs: Vec<usize> = (0..n).collect();
-    // Row alldiff (binary != constraints)
-    cs.extend(ConstraintProblem::all_diff(&idxs));
-    // Diagonal: encoded via Nary. Each pair (i,j) has |qi-qj| != |i-j|.
-    // Since fn pointer can't capture i,j, we use a single Nary constraint
-    // that checks ALL pairs at once. This is O(n^2) but fine for n <= 50.
-    cs.push(Constraint::Nary {
-        vars: idxs,
-        check: nqueens_diag_check,
-        desc: "all-diag",
-    });
+    let mut cs = ConstraintProblem::all_diff(&idxs);
+    cs.extend(ConstraintProblem::queen_diag(n));
     ConstraintProblem::new(vars, cs)
 }
 
@@ -72,11 +68,11 @@ fn count_nqueens_bt(n: usize, board: &mut [i64], row: usize, count: &mut u64) {
 }
 
 fn is_safe(board: &[i64], row: usize, col: i64) -> bool {
-    for r in 0..row {
-        if board[r] == col {
+    for (r, &b) in board.iter().enumerate().take(row) {
+        if b == col {
             return false;
         }
-        if (board[r] - col).abs() == (r as i64 - row as i64).abs() {
+        if (b - col).abs() == (r as i64 - row as i64).abs() {
             return false;
         }
     }
@@ -128,24 +124,48 @@ pub fn solve_sudoku4x4() -> Option<Vec<i64>> {
 fn neq_fn(x: i64, y: i64) -> bool {
     x != y
 }
-#[allow(dead_code)]
-fn diag_fn(_x: i64, _y: i64) -> bool {
-    true
-} // placeholder
 
-/// Build a graph k-coloring problem.
+/// Build a graph k-coloring problem from an edge list.
+///
+/// Vertices are `0..=max_index`, where `max_index` is the largest vertex appearing in
+/// `adjacency`; an empty edge list yields a problem with **zero** variables (an empty
+/// graph). Isolated vertices cannot be inferred from an edge list and are therefore not
+/// included: use [`graph_coloring_problem_n`] when the vertex count is known.
 pub fn graph_coloring_problem(
     adjacency: &[(usize, usize)],
     num_colors: usize,
 ) -> ConstraintProblem {
     let max_node = adjacency
         .iter()
-        .flat_map(|&(a, b)| vec![a, b])
+        .flat_map(|&(a, b)| [a, b])
         .max()
-        .unwrap_or(0)
-        + 1;
+        .map(|m| m + 1)
+        .unwrap_or(0);
+    graph_coloring_problem_n(max_node, adjacency, num_colors)
+}
+
+/// Build a graph k-coloring problem over an explicit vertex set `0..num_nodes`.
+///
+/// Unlike [`graph_coloring_problem`], this keeps isolated vertices (every vertex gets a
+/// variable and a colour, even if it appears in no edge) and distinguishes an empty graph
+/// (`num_nodes == 0`) from a one-vertex graph.
+///
+/// # Panics
+///
+/// Panics if an endpoint in `adjacency` is `>= num_nodes`.
+pub fn graph_coloring_problem_n(
+    num_nodes: usize,
+    adjacency: &[(usize, usize)],
+    num_colors: usize,
+) -> ConstraintProblem {
+    for &(a, b) in adjacency {
+        assert!(
+            a < num_nodes && b < num_nodes,
+            "edge ({a}, {b}) references a vertex outside 0..{num_nodes}"
+        );
+    }
     let mut vars = Vec::new();
-    for i in 0..max_node {
+    for i in 0..num_nodes {
         vars.push(Variable::range(
             &format!("V{}", i),
             0,
@@ -164,12 +184,31 @@ pub fn graph_coloring_problem(
     ConstraintProblem::new(vars, cs)
 }
 
-/// Solve graph coloring.
+/// Solve graph coloring over the vertices appearing in `adjacency`.
+///
+/// Returns `None` when no colouring exists. An empty edge list is an empty graph and
+/// returns `Some(empty map)`. Use [`solve_graph_coloring_n`] to include isolated
+/// vertices.
 pub fn solve_graph_coloring(
     adjacency: &[(usize, usize)],
     num_colors: usize,
 ) -> Option<HashMap<usize, i64>> {
     let p = graph_coloring_problem(adjacency, num_colors);
+    backtracking::solve_bt_fc(&p)
+}
+
+/// Solve graph coloring over the explicit vertex set `0..num_nodes`, including isolated
+/// vertices. Returns `None` when no colouring exists.
+///
+/// # Panics
+///
+/// Panics if an endpoint in `adjacency` is `>= num_nodes`.
+pub fn solve_graph_coloring_n(
+    num_nodes: usize,
+    adjacency: &[(usize, usize)],
+    num_colors: usize,
+) -> Option<HashMap<usize, i64>> {
+    let p = graph_coloring_problem_n(num_nodes, adjacency, num_colors);
     backtracking::solve_bt_fc(&p)
 }
 
@@ -207,7 +246,7 @@ mod tests {
         let r = result.unwrap();
         assert_eq!(r.len(), 16);
         for &v in &r {
-            assert!(v >= 1 && v <= 4);
+            assert!((1..=4).contains(&v));
         }
     }
 
@@ -227,8 +266,7 @@ mod tests {
         let p = nqueens_problem(8);
         let config = SolverConfig::default();
         let (_result, stats) = backtracking::solve_with_stats(&p, &config);
-        // 8-Queens with AC-3 + MRV + FC. The all-N Nary diag constraint
-        // provides no incremental pruning, so more nodes are visited.
+        // 8-Queens with AC-3 + MRV + FC and pairwise binary diagonals.
         assert!(stats.nodes_visited < 50000);
         assert!(stats.elapsed.as_secs_f64() < 5.0);
     }

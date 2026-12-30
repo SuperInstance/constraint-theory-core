@@ -4,10 +4,11 @@
 
 ## Version history
 
-Latest release: **0.3.1** — [docs.rs](https://docs.rs/constraint-theory-core) · [source](https://github.com/SuperInstance/constraint-theory-core) · [CHANGELOG](CHANGELOG.md)
+Latest release: **0.3.2** — [docs.rs](https://docs.rs/constraint-theory-core) · [source](https://github.com/SuperInstance/constraint-theory-core) · [CHANGELOG](CHANGELOG.md)
 
 | Version | Released | What changed |
 |---|---|---|
+| 0.3.2 | 2026-12-30 | CSP fixes: real `queen_diag` diagonals encoded as pairwise binary constraints (AC-3/FC prune them), honoured `SolverConfig` flags, empty graph + isolated vertices (`graph_coloring_problem_n` / `solve_graph_coloring_n`), `try_` Sudoku API, AC-3 unary pruning, `backtracks` counts leaf failures; docs/metadata now present the CSP solver. |
 | 0.3.1 | 2026-12-25 | README: install instructions, the latest version, and a version history. |
 | 0.3.0 | 2026-12-25 | Snap results do not change: every lookup returns the same bits as 0.2.0. **Every mode of `PythagoreanQuantizer` returns different numbers th |
 | 0.2.0 | 2026-12-25 | **Snap results change.** The same input can snap to a different (nearer) point than in 0.1.1, so machines that must agree have to run the sa |
@@ -25,7 +26,7 @@ Latest release: **0.3.1** — [docs.rs](https://docs.rs/constraint-theory-core) 
 **Domain:** constraint-theory
 **Depends on:** —
 **Depended by:** —
-**Implements:** Deterministic manifold snapping — maps continuous 2D vectors to exact Pythagorean coordinates on the unit circle, so a direction is defined by integers, not floats.
+**Implements:** Deterministic manifold snapping — maps continuous 2D vectors to exact Pythagorean coordinates on the unit circle, so a direction is defined by integers, not floats — plus a finite-domain constraint satisfaction (CSP) solver (AC-3, MRV/LCV/FC backtracking, N-Queens, graph coloring, Sudoku).
 **Related:** —
 
 [![GitHub stars](https://img.shields.io/github/stars/SuperInstance/constraint-theory-core?style=social)](https://github.com/SuperInstance/constraint-theory-core)
@@ -102,6 +103,8 @@ any input vector to its nearest exact neighbor. The snap uses only `+ - * /`, `s
 so the same input gives the same bits on any target that follows IEEE 754.
 
 That is the whole idea. The rest of this document is the details.
+
+The crate also ships a **finite-domain constraint solver** (`csp`, `ac3`, `backtracking`, `puzzle`, `sudoku`, `cdcl`): AC-3 arc consistency, MRV/LCV/forward-checking backtracking, N-Queens, graph colouring, 4x4 and 9x9 Sudoku, and a 1-UIP SAT solver. It has zero runtime dependencies too; see [Constraint satisfaction](#constraint-satisfaction-csp) below.
 
 ## What this crate does, concretely
 
@@ -182,7 +185,7 @@ Identical inputs always get one.
 ```bash
 git clone https://github.com/SuperInstance/constraint-theory-core
 cd constraint-theory-core
-cargo test    # 275 tests pass (2 ignored); see the Quality section for the breakdown
+cargo test    # 346 tests pass (3 ignored); see the Quality section for the breakdown
 ```
 
 ## What it's good for
@@ -255,7 +258,7 @@ let code = TurnCode::new(32).unwrap();
 let written: u32 = code.encode([1.0, 0.0, 0.2, 0.0]).unwrap();
 ```
 
-`Cell` is also [one C99 header](c/golden.h), with the same answers. [docs/GOLDEN.md](docs/GOLDEN.md) has the details, and [the paper](https://github.com/SuperInstance/plato-papers/blob/master/golden-geometry-paper.md) the experiments, with a long list of what did not work.
+[docs/GOLDEN.md](docs/GOLDEN.md) has the details, and [the paper](https://github.com/SuperInstance/plato-papers/blob/master/golden-geometry-paper.md) the experiments, with a long list of what did not work.
 
 ### Whole numbers for a control loop
 
@@ -272,9 +275,63 @@ let rudder = off.to::<30>().unwrap().mul(gain);      // Some(..), rounded once, 
 assert!((rudder.unwrap().to_f64() * 180.0 - 30.0).abs() < 1e-6);
 ```
 
-A `Fix` has 32 bits, so more places after the point means less room before it: `Fix<16>` holds up to 32,768, `Fix<24>` up to 128, `Fix<30>` up to 2. Whatever does not fit is `None`.
-
 It is **not** for less drift. A 64-bit float drifts less than 16 places do, and [docs/FIXED.md](docs/FIXED.md) has the tables, losing rows included. The rule is [two pages](docs/NUMBER-FORMAT.md), and there is [a version in C](c/fixed.h).
+
+## Constraint satisfaction (CSP)
+
+The CSP side of the crate is a finite-domain solver with no runtime dependencies:
+
+- `ConstraintProblem` holds `Variable`s with integer domains and `Constraint`s that are
+  `Unary`, `Binary` or `Nary` (predicates are `fn` pointers, so constraints stay `Clone`).
+- `ac3::enforce_ac3` filters `Unary` domains and enforces arc consistency on `Binary`
+  constraints. **`Nary` constraints are leaf-only:** AC-3 ignores them, and every solver
+  checks them only once all of their variables are assigned.
+- `backtracking::solve_with_stats` honours every `SolverConfig` flag: `use_mrv` (smallest
+  domain first, or declaration order when false), `use_lcv` (least-constraining value
+  ordering), `use_forward_checking` (prune neighbour domains, with or without MRV), and
+  `use_ac3` (root AC-3 preprocessing only — use `solve_bt_mac` for AC-3 at every node).
+- The built-in puzzles: `puzzle::nqueens_problem` / `solve_nqueens`, graph colouring
+  (`graph_coloring_problem` derives its vertices from the edge list;
+  `graph_coloring_problem_n` takes an explicit vertex count and keeps isolated vertices),
+  `puzzle::sudoku4x4_problem`, and `sudoku::sudoku9x9_problem`.
+- Sudoku input: 81 characters, `'.'` or `'0'` for empty and `'1'..='9'` for givens. The
+  `try_sudoku9x9_problem` / `try_solve_sudoku` / `try_solve_sudoku_with_stats` functions
+  return `Result<_, SudokuError>`; the older functions still panic on malformed input (now
+  with a clear message).
+
+```rust
+use constraint_theory_core::backtracking::solve_with_stats;
+use constraint_theory_core::csp::{ConstraintProblem, SolverConfig};
+use constraint_theory_core::puzzle::{nqueens_problem, solve_graph_coloring};
+use constraint_theory_core::sudoku::try_solve_sudoku;
+
+// N-Queens, n = 8: row all-different + pairwise binary diagonal constraints.
+let nqueens = nqueens_problem(8);
+let (solution, stats) = solve_with_stats(&nqueens, &SolverConfig::default());
+assert!(solution.is_some());
+println!("n=8: {} nodes, {} backtracks", stats.nodes_visited, stats.backtracks);
+
+// Graph 2-colouring of the path 0 - 1 - 2.
+let colours = solve_graph_coloring(&[(0, 1), (1, 2)], 2);
+assert_eq!(colours.unwrap().len(), 3);
+
+// Pairwise diagonal constraints can also be built by hand.
+let diagonal = ConstraintProblem::queen_diag(4);
+assert_eq!(diagonal.len(), 6);
+
+// 9x9 Sudoku: malformed input is an error, not a panic.
+assert!(try_solve_sudoku("too short").is_err());
+let board = "534..891267.1..34.1983425.....7.14..4.685.79..13924856.615372842.7419.35..52.61..";
+let solved = try_solve_sudoku(board).unwrap().unwrap();
+assert_eq!(solved.len(), 81);
+assert!(!solved.contains('.'));
+```
+
+`nqueens_problem(8)` uses 56 binary constraints (28 row `!=` plus 28 diagonal
+`|q_i - q_j| != |i - j|`) and visits ~133 nodes with the default config (measured; the
+0.3.1 leaf-only N-ary diagonal visited 4,887). For `n > 65`, pairs further apart than 64
+rows fall back to a leaf-only all-pairs `Nary` check.
+
 
 ## Benchmarks
 
@@ -334,14 +391,18 @@ src/
 ├── hidden_dimensions.rs  Precision encoding, k = ⌈log₂(1/ε)⌉
 ├── cache.rs            CachedLattice — thread-safe global cache
 ├── simd.rs             AVX2 batch snapping (x86_64, runtime-detected)
-└── dcs.rs              Physical constants (Laman threshold, Ricci multiplier)
+├── dcs.rs              Physical constants (Laman threshold, Ricci multiplier)
+├── csp.rs              Variable, Constraint, ConstraintProblem
+├── ac3.rs              AC-3 arc consistency (Unary + Binary)
+├── backtracking.rs     BT / MRV / LCV / FC / MAC
+├── cdcl.rs             1-UIP CDCL SAT solver
+├── puzzle.rs           N-Queens, 4x4 Sudoku, graph coloring
+└── sudoku.rs           9x9 Sudoku (panicking + `try_` Result API)
 ```
 
-The crate also ships constraint-satisfaction tooling (modules `csp`, `ac3`,
-`backtracking`, `cdcl`, `puzzle`, `sudoku`) used by the broader Constraint
-Theory ecosystem — AC-3 arc consistency, MRV/LCV/FC backtracking, and a
-1-UIP CDCL solver. These are out of scope for the snapping use case above but
-are documented at [docs.rs](https://docs.rs/constraint-theory-core).
+The CSP solver lives alongside the geometry core in `csp`, `ac3`, `backtracking`,
+`cdcl`, `puzzle` and `sudoku`; see [Constraint satisfaction](#constraint-satisfaction-csp)
+below for runnable examples.
 
 ## The floating-point problem, in one place
 
@@ -392,7 +453,7 @@ triples.)
 
 | Metric | Value |
 |---|---|
-| Tests | 275 passing, 2 ignored (137 unit + 30 integration + 54 module-coverage + 7 snap-determinism + 5 solver-soundness + 42 doc-tests, as reported by `cargo test`'s six sections — rerun to verify) |
+| Tests | 346 passing, 3 ignored (162 unit + 10 fixed + 1 golden + 30 integration + 54 module-coverage + 11 ob07-findings + 16 quantizer + 7 snap-determinism + 5 solver-soundness + 50 doc-tests, as reported by `cargo test` — rerun to verify) |
 | Dependencies | Zero runtime dependencies |
 | `unsafe` | Confined to `src/simd.rs` (AVX2 intrinsics), behind a safe public wrapper. Every other module is safe Rust. |
 | Lints | `#![deny(missing_docs)]`, `#![warn(clippy::all)]` at the crate root |
@@ -434,7 +495,7 @@ cargo fmt && cargo clippy -- -D warnings && cargo test
   author={SuperInstance},
   year={2025},
   url={https://github.com/SuperInstance/constraint-theory-core},
-  version={0.3.0}
+  version={0.3.2}
 }
 ```
 

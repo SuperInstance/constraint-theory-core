@@ -13,16 +13,12 @@
 //! ```
 
 use constraint_theory_core::{
-    hidden_dimensions, // Module-level import for encode_with_hidden_dims
     hidden_dimensions::{
         hidden_dim_count, holographic_accuracy, lift_to_hidden, precision_from_hidden_dims,
         project_to_visible, HiddenDimensionConfig,
     },
-    holonomy::{
-        compute_holonomy, identity_matrix, rotation_x, rotation_y, rotation_z, verify_holonomy,
-        HolonomyChecker,
-    },
-    manifold::{snap, PythagoreanManifold, PythagoreanTriple},
+    holonomy::{compute_holonomy, identity_matrix, rotation_x, rotation_z, HolonomyChecker},
+    manifold::PythagoreanManifold,
     quantizer::{PythagoreanQuantizer, QuantizationMode, Rational},
 };
 
@@ -219,7 +215,7 @@ mod holonomy_manifold {
     #[test]
     fn test_holonomy_checker_with_manifold() {
         let mut checker = HolonomyChecker::default_tolerance();
-        let manifold = PythagoreanManifold::new(200);
+        let _manifold = PythagoreanManifold::new(200);
 
         // Apply identity rotation (no change)
         let id = identity_matrix();
@@ -245,7 +241,7 @@ mod quantizer_manifold {
         let quantizer = PythagoreanQuantizer::for_embeddings();
 
         // Both should recognize 3-4-5 triangle
-        let (snapped, noise) = manifold.snap([0.6, 0.8]);
+        let (_snapped, noise) = manifold.snap([0.6, 0.8]);
         assert!(noise < 0.001, "Manifold should snap 3-4-5 exactly");
 
         let quantized = quantizer.quantize(&[0.6, 0.8]);
@@ -383,7 +379,7 @@ mod full_pipeline {
 
         // Step 5: Verify via manifold
         let manifold = PythagoreanManifold::new(200);
-        let (snapped, noise) = manifold.snap([projected[0] as f32, projected[1] as f32]);
+        let (_snapped, noise) = manifold.snap([projected[0] as f32, projected[1] as f32]);
 
         // Should have reasonable precision
         assert!(noise < 0.5, "Final noise should be reasonable: {}", noise);
@@ -415,7 +411,7 @@ mod full_pipeline {
             let projected = project_to_visible(&result.data, point.len());
 
             // Verify via manifold
-            let (snapped, noise) = manifold.snap([projected[0] as f32, projected[1] as f32]);
+            let (snapped, _noise) = manifold.snap([projected[0] as f32, projected[1] as f32]);
 
             // All should be valid snaps
             let norm = (snapped[0] * snapped[0] + snapped[1] * snapped[1]).sqrt();
@@ -476,7 +472,7 @@ mod edge_cases {
     #[test]
     fn test_nan_handling() {
         let manifold = PythagoreanManifold::new(200);
-        let (snapped, noise) = manifold.snap([f32::NAN, 0.5]);
+        let (_snapped, noise) = manifold.snap([f32::NAN, 0.5]);
 
         // Should return a valid result (error indicator)
         assert_eq!(noise, 1.0, "NaN input should return noise=1.0");

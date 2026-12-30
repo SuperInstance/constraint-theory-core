@@ -1,6 +1,4 @@
-#![allow(missing_docs)]
-
-/// Conflict-Driven Clause Learning (CDCL).
+//! Conflict-Driven Clause Learning (CDCL).
 ///
 /// Simplified CDCL with 1-UIP learning scheme and non-chronological backtracking.
 /// Operates on SAT problems (boolean variables) and can be extended to CSPs.
@@ -8,15 +6,22 @@ use std::collections::{HashMap, HashSet};
 
 /// A literal is a variable index with sign: positive = true, negative = false.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub struct Lit(pub i64); // signed var: positive = true, negative = false
+pub struct Lit(
+    /// Signed variable: positive means true, negative means false.
+    pub i64,
+);
 
 impl Lit {
+    /// The variable index (absolute value of the signed literal).
     pub fn var(self) -> i64 {
         self.0.abs()
     }
+    /// Whether the literal is positive (asserts the variable is true).
     pub fn sign(self) -> bool {
         self.0 > 0
     }
+    /// The negated literal.
+    #[allow(clippy::should_implement_trait)]
     pub fn not(self) -> Lit {
         Lit(-self.0)
     }
@@ -25,11 +30,14 @@ impl Lit {
 /// A clause is a disjunction of literals.
 #[derive(Clone, Debug)]
 pub struct Clause {
+    /// The literals of this disjunction.
     pub lits: Vec<Lit>,
+    /// Whether this is a learnt clause (rather than an input clause).
     pub learnt: bool,
 }
 
 impl Clause {
+    /// Create an input clause.
     pub fn new(lits: Vec<Lit>) -> Self {
         Clause {
             lits,
@@ -37,16 +45,20 @@ impl Clause {
         }
     }
 
+    /// Create a learnt clause.
     pub fn learnt(lits: Vec<Lit>) -> Self {
         Clause { lits, learnt: true }
     }
 
+    /// Whether any literal of the clause is true under `assignment`.
     pub fn is_satisfied(&self, assignment: &HashMap<i64, bool>) -> bool {
         self.lits
             .iter()
             .any(|l| assignment.get(&l.var()) == Some(&l.sign()))
     }
 
+    /// The single unassigned literal when every other literal is false; `None`,
+    /// otherwise (including when the clause is already satisfied).
     pub fn is_unit(&self, assignment: &HashMap<i64, bool>) -> Option<Lit> {
         let mut unassigned = None;
         for &l in &self.lits {
@@ -64,6 +76,7 @@ impl Clause {
         unassigned
     }
 
+    /// Whether every literal of the clause is false under `assignment`.
     pub fn is_conflict(&self, assignment: &HashMap<i64, bool>) -> bool {
         self.lits
             .iter()
@@ -74,11 +87,13 @@ impl Clause {
 /// A SAT problem: list of clauses.
 #[derive(Clone)]
 pub struct SATProblem {
+    /// The clauses of the formula.
     pub clauses: Vec<Clause>,
     num_vars: i64,
 }
 
 impl SATProblem {
+    /// Create a SAT problem from its clauses (highest variable index becomes `num_vars`).
     pub fn new(clauses: Vec<Clause>) -> Self {
         let num_vars = clauses
             .iter()
@@ -88,6 +103,7 @@ impl SATProblem {
         SATProblem { clauses, num_vars }
     }
 
+    /// Highest variable index used by the clauses (0 when there are none).
     pub fn num_vars(&self) -> i64 {
         self.num_vars
     }
@@ -105,15 +121,20 @@ struct Assignment {
 /// CDCL Solver state.
 #[derive(Debug)]
 pub struct CDCL {
+    /// Current variable assignment.
     pub assignment: HashMap<i64, bool>,
-    pub trail: Vec<(i64, bool)>, // (var, value) in order of assignment
-    pub trail_lim: Vec<usize>,   // decision level boundaries in trail
+    /// Assigned variables in order (variable, value).
+    pub trail: Vec<(i64, bool)>,
+    /// Decision-level boundaries into `trail`.
+    pub trail_lim: Vec<usize>,
+    /// All clauses: the input clauses followed by learnt clauses.
     pub clauses: Vec<Clause>,
     antecedents: HashMap<i64, usize>, // var -> clause index that implied it
     learnts: Vec<usize>,
 }
 
 impl CDCL {
+    /// Create a solver initialised with a copy of `problem`'s clauses.
     pub fn new(problem: &SATProblem) -> Self {
         CDCL {
             assignment: HashMap::new(),
@@ -125,6 +146,7 @@ impl CDCL {
         }
     }
 
+    /// Current decision level.
     pub fn current_level(&self) -> usize {
         self.trail_lim.len()
     }
@@ -299,11 +321,8 @@ impl CDCL {
                 self.clauses.push(learnt.clone());
                 self.learnts.push(self.clauses.len() - 1);
                 // BCP on the new learnt clause (it's unit at this point)
-                if let Some(lit) = learnt.is_unit(&self.assignment) {
-                    self.enqueue(lit, Some(self.clauses.len() - 1));
-                } else {
-                    return None;
-                }
+                let lit = learnt.is_unit(&self.assignment)?;
+                self.enqueue(lit, Some(self.clauses.len() - 1));
             } else {
                 // No conflict — decide
                 match self.decide() {

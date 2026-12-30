@@ -533,7 +533,7 @@ mod tests {
                 x.wrapping_mul(2_685_821_657_736_338_717)
             };
             let level = (next() % 27) as u32;
-            let key = u64::from(level) << 59 | next() % (60 << (2 * level));
+            let key = (u64::from(level) << 59) | (next() % (60 << (2 * level)));
             let [p, q, _] = Cell(key).corners();
             let t = (next() >> 11) as f64 / (1u64 << 53) as f64;
             let size = 2f64.powi(10 + i % 51);

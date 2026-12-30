@@ -20,8 +20,11 @@ impl Rng {
     }
 }
 
+/// A binary predicate and its short name.
+type BinaryCase = (fn(i64, i64) -> bool, &'static str);
+
 /// Several of these are not symmetric, which is what tells `check(a, b)` from `check(b, a)`.
-const BINARY: [(fn(i64, i64) -> bool, &str); 6] = [
+const BINARY: [BinaryCase; 6] = [
     (|a, b| a < b, "<"),
     (|a, b| a <= b, "<="),
     (|a, b| a != b, "!="),

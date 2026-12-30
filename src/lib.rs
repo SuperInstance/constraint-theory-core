@@ -1,14 +1,16 @@
-//! Constraint Theory Core - High-Performance Geometric Engine
+//! Constraint Theory Core - Geometric Snapping and Constraint Satisfaction
 //!
 //! This crate provides the core mathematical operations for the SuperInstance
-//! Constraint Theory system, implementing the Grand Unified Constraint Theory (GUCT).
+//! Constraint Theory system, implementing the Grand Unified Constraint Theory (GUCT),
+//! plus a finite-domain CSP solver (`csp`, `ac3`, `backtracking`, `cdcl`, `puzzle`,
+//! `sudoku`).
 //!
 //! # Modules
 //!
 //! | Module | Description |
 //! |--------|-------------|
 //! | [`manifold`] | Pythagorean snapping, through an index by angle |
-//! | [`hidden_dimensions`] | Exact encoding via k = ⌈log₂(1/ε)⌉ formula |
+//! | [`hidden_dimensions`](mod@hidden_dimensions) | Exact encoding via k = ⌈log₂(1/ε)⌉ formula |
 //! | [`quantizer`] | Constraint-preserving quantization (TurboQuant, BitNet, PolarQuant) |
 //! | [`fixed`] | Whole numbers for control loops: the same bits on every machine |
 //! | [`golden`] | Exact directions and turns in space, by way of the golden ratio |

@@ -24,8 +24,6 @@
 //! assert!(distance_sq < 0.01);
 //! ```
 
-use std::f32;
-
 const MAX_LEAF_SIZE: usize = 16;
 
 /// KD-tree node

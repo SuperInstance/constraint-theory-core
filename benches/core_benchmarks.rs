@@ -20,13 +20,11 @@
 //! cargo bench -- holonomy
 //! ```
 
-use criterion::{
-    black_box, criterion_group, criterion_main, BatchSize, BenchmarkId, Criterion, Throughput,
-};
+use criterion::{black_box, criterion_group, criterion_main, BenchmarkId, Criterion, Throughput};
 
 use constraint_theory_core::{
     hidden_dimensions::{hidden_dim_count, lift_to_hidden, HiddenDimensionConfig},
-    holonomy::{compute_holonomy, identity_matrix, rotation_x, rotation_y, rotation_z},
+    holonomy::{compute_holonomy, rotation_x, rotation_y, rotation_z},
     manifold::PythagoreanManifold,
     quantizer::{PythagoreanQuantizer, QuantizationMode},
 };
@@ -41,7 +39,7 @@ fn bench_manifold_snap(c: &mut Criterion) {
     // Test different manifold densities
     for density in [50, 100, 200, 500] {
         let manifold = PythagoreanManifold::new(density);
-        let state_count = manifold.state_count();
+        let _state_count = manifold.state_count();
 
         group.bench_with_input(
             BenchmarkId::new("density", density),

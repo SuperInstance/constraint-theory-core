@@ -10,13 +10,76 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 > described below, `0.1.1` fixed them but does not always snap to the nearest point, and `0.2.0` does.
 > The quantizer modes give wrong results before `0.3.0`.
 
-## [Unreleased]
+## [0.3.2] - 2026-12-30
 
-### Added
+Fixes from the ob-07 outside-builder review (`constraint-solver-bench`, findings F1-F10).
+No public signature was removed or changed; the new entry points are additive
+(`graph_coloring_problem_n`, `solve_graph_coloring_n`, `try_sudoku9x9_problem`,
+`try_solve_sudoku`, `try_solve_sudoku_with_stats`, `SudokuError`).
 
-- `c/golden.h`: the `golden` module's `Cell` in C99, one header, with no maths library and no allocation. The same
-  addresses, centres, corners and neighbours as the Rust, which CI checks line by line with `c/golden_table.c` and
-  `examples/golden_table.rs`. `TurnCode`, `turns` and `Golden` are not in it. See `docs/GOLDEN.md`.
+### Fixed
+
+- **`ConstraintProblem::queen_diag` / `queen_diag_fn` (F1, high).** `queen_diag_fn` was a
+  `true` placeholder, so a model built from `all_diff + queen_diag(4)` accepted attacking
+  queens such as `[1, 2, 3, 4]` [proved]. `queen_diag_fn` is now the real all-pairs check
+  `|v[i] - v[j]| != |i - j|` over values in index order; `queen_diag(n)` emits real
+  diagonal constraints.
+- **N-Queens diagonal pruning (F2, high performance).** `queen_diag(n)` and
+  `nqueens_problem(n)` now encode diagonals as pairwise `Binary` constraints selected by
+  `d = |i - j|` from a 64-entry predicate table (`qdiag_d1..=qdiag_d64`), so AC-3 and
+  forward checking prune them at every node. For `n > 65` the pairs more than 64 rows
+  apart fall back to one leaf-only all-pairs `Nary`. Measured in release on the same
+  machine, default config: first-solution nodes at n=8/10/12 went from
+  4,887 / 101,360 / 7,810,798 to 133 / 77 / 404 [measured] (0.17 / 0.26 / 0.95 ms).
+  Documented that `Nary` constraints are leaf-only in every solver.
+- **`SolverConfig::use_lcv` and `use_forward_checking` (F3).** `use_lcv` was never read and
+  `use_forward_checking` was ignored when `use_mrv = false` [proved]. `solve_with_stats`
+  now honours both: `use_lcv = false` (the default) tries values in domain order and
+  `use_lcv = true` applies least-constraining-value ordering; forward checking runs with
+  or without MRV. This is an observable behaviour change for callers who set non-default
+  flags (and for the default config on models where LCV used to run implicitly).
+  `use_ac3` remains root-only preprocessing, now documented.
+- **Graph colouring (F4).** `graph_coloring_problem(&[], k)` invented one variable `V0`
+  instead of an empty graph [proved]; it now returns zero variables and an empty solution
+  map. Isolated vertices still cannot be inferred from an edge list; the additive
+  `graph_coloring_problem_n(num_nodes, adjacency, num_colors)` and
+  `solve_graph_coloring_n` take an explicit vertex set and keep them.
+- **Sudoku input (F5).** Added `SudokuError` and the additive `try_sudoku9x9_problem`,
+  `try_solve_sudoku` and `try_solve_sudoku_with_stats`, which return `Result` and name the
+  wrong length or offending character position. The old functions keep their signatures
+  and now panic with those clear messages. Documented that `'0'` is accepted as an empty
+  cell, equivalent to `'.'` (unchanged behaviour).
+- **AC-3 and unary constraints (F6).** `enforce_ac3` now filters domains with `Unary`
+  constraints at the seed before revising `Binary` arcs; previously they were silently
+  ignored [proved]. `Nary` constraints remain ignored by AC-3 and are documented as
+  leaf-only in the rustdoc and README.
+- **`SolverStats::backtracks` (F9).** The counter is now incremented for every abandoned
+  value trial, including leaf rejections and failed child searches; it previously counted
+  only immediate forward-check wipeouts and reported 0 on N-Queens [proved].
+- **`is_satisfied` on partial maps (F10).** `ConstraintProblem::is_satisfied` now returns
+  `false` when a variable is missing instead of panicking [proved]. `is_consistent` still
+  treats an `Nary` as uncheckable until all of its variables are assigned, now documented
+  explicitly.
+
+### Documentation
+
+- **Rustdoc (F7).** Removed the `#![allow(missing_docs)]` opt-out from `csp`, `ac3`,
+  `backtracking`, `puzzle`, `sudoku` and `cdcl`; documented every public item (so the root
+  `#![deny(missing_docs)]` now holds for the CSP modules too), corrected `UnaryCheck`'s
+  description, and removed the scratch notes around `queen_diag_fn` [proved].
+- **Metadata and README (F8).** Crate description and keywords now mention the constraint
+  solver; README has a "Constraint satisfaction (CSP)" section with runnable N-Queens,
+  graph-colouring and Sudoku examples and explains the leaf-only `Nary` rule.
+- `tests/ob07_findings.rs`: 11 deterministic repro/regression tests (F1-F10 plus the
+  README example).
+
+### Changed
+
+- Mechanical: removed pre-existing clippy errors (`std::f64`/`std::f32` module imports
+  shadowing the primitive associated constants, a duplicate `#[test]`, deprecated style
+  lints, unused test imports) so `cargo clippy --all-targets -- -D warnings` and
+  `cargo fmt --check` pass on this toolchain without changing results.
+
 
 ## [0.3.1] - 2026-12-25
 
