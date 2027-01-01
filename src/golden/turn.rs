@@ -104,7 +104,7 @@ fn groups() -> &'static Groups {
         for k in 0..5 {
             let h = rooms()[seen.iter().position(|s| !s).expect("five groups")];
             out.back[k] = [h[0], -h[1], -h[2], -h[3]];
-            for t in 0..12 {
+            for (t, slot) in out.room[k].iter_mut().enumerate() {
                 let q = if t < 4 {
                     [0, 1, 2, 3].map(|i| if i == t { 1.0 } else { 0.0 })
                 } else {
@@ -112,7 +112,7 @@ fn groups() -> &'static Groups {
                     [0.5, minus(0), minus(1), minus(2)]
                 };
                 let room = find(mul(q, h));
-                out.room[k][t] = room as u8;
+                *slot = room as u8;
                 seen[room] = true;
             }
         }

@@ -209,9 +209,9 @@ impl ConstraintBlock {
     pub fn compute_holonomy_norm(&mut self) {
         // ||H - I||_F / (2 * sqrt(p))
         let mut sum = 0.0f32;
-        for i in 0..3 {
-            for j in 0..3 {
-                let val = self.holonomy_matrix[i][j] - if i == j { 1.0 } else { 0.0 };
+        for (i, row) in self.holonomy_matrix.iter().enumerate() {
+            for (j, cell) in row.iter().enumerate() {
+                let val = *cell - if i == j { 1.0 } else { 0.0 };
                 sum += val * val;
             }
         }

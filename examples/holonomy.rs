@@ -36,7 +36,7 @@ fn main() {
     // Example 2: Full rotation returns to identity
     println!("--- Example 2: Full Rotation ---");
     let rz_180 = rotation_z(std::f64::consts::PI);
-    let result = compute_holonomy(&[rz_180.clone(), rz_180]);
+    let result = compute_holonomy(&[rz_180, rz_180]);
 
     println!("Two 180° rotations around Z axis:");
     println!("  Holonomy norm: {:.6}", result.norm);

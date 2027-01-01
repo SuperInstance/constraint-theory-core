@@ -13,7 +13,7 @@ use constraint_theory_core::{
     hidden_dimensions::{
         hidden_dim_count, lift_to_hidden, project_to_visible, HiddenDimensionConfig,
     },
-    holonomy::{compute_holonomy, identity_matrix, verify_holonomy, HolonomyChecker},
+    holonomy::{compute_holonomy, identity_matrix, HolonomyChecker},
     manifold::PythagoreanManifold,
     quantizer::{PythagoreanQuantizer, QuantizationMode, Rational},
 };

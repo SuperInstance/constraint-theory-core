@@ -153,7 +153,7 @@ fn main() {
     println!("Lower precision = fewer dimensions = faster but less accurate\n");
 
     for bits in [8, 16, 32, 64] {
-        let epsilon = 2.0_f64.powi(-(bits as i32));
+        let epsilon = 2.0_f64.powi(-bits);
         let k = hidden_dim_count(epsilon);
         println!(
             "{:2} bits: ε = {:.2e}, k = {:2} hidden dims",
