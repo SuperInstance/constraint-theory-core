@@ -1,30 +1,18 @@
 [package]
 name = "constraint-theory-core"
-version = "0.3.3"
+version = "0.3.4"
 edition = "2021"
-rust-version = "1.75"
+rust-version = "1.77"
 description = "Deterministic Pythagorean snapping plus a finite-domain CSP solver (AC-3, MRV/FC backtracking, N-Queens, graph coloring, Sudoku)"
-authors = ["SuperInstance Team"]
-license = "MIT"
+license = "MIT OR Apache-2.0"
 repository = "https://github.com/SuperInstance/constraint-theory-core"
-documentation = "https://docs.rs/constraint-theory-core"
 homepage = "https://crates.io/crates/constraint-theory-core"
+documentation = "https://docs.rs/constraint-theory-core"
 readme = "README.md"
 keywords = ["csp", "constraint-solver", "sudoku", "n-queens", "graph-coloring"]
 categories = ["algorithms", "science::robotics", "game-development", "mathematics"]
-exclude = [
-    "target/*",
-    "examples/*",
-    ".github/*",
-    ".git/*",
-    "memory/*",
-    "reviews/*",
-    "AGENT.md",
-    "CHARTER.md",
-    "DOCKSIDE-EXAM.md",
-    "SYNERGY-ANALYSIS.md",
-    "agent_context.json",
-]
+authors = ["SuperInstance Team"]
+exclude = ["target/*", "examples/*", ".github/*", ".git/*", "memory/*", "reviews/*", "AGENT.md", "CHARTER.md", "DOCKSIDE-EXAM.md", "SYNERGY-ANALYSIS.md", "agent_context.json", "target"]
 
 [dependencies]
 

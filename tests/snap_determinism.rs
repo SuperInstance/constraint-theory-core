@@ -28,7 +28,9 @@ fn awkward() -> Vec<[f32; 2]> {
         [-1.0, -0.0],
     ]
     .iter()
-    .flat_map(|&v| std::iter::repeat(v).take(9))
+    // repeat_n() is Rust 1.82; this crate declares a lower MSRV, so the
+    // repetition is written with a range map instead
+    .flat_map(|&v| (0..9).map(move |_| v))
     .collect()
 }
 

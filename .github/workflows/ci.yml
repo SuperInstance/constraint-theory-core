@@ -103,5 +103,36 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@1.75
+      - uses: dtolnay/rust-toolchain@1.77
       - run: cargo build --lib
+  house-gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust toolchain (CI gate toolchain)
+        uses: dtolnay/rust-toolchain@1.101.0
+        with:
+          components: rustfmt, clippy
+      - name: Clippy
+        run: cargo clippy --all-targets --locked -- -D warnings
+      - name: Format check
+        run: cargo fmt --all -- --check
+      - name: Tests
+        run: cargo test --all-targets --locked
+      - name: Doctests
+        run: cargo test --doc --locked
+      - name: Read declared MSRV
+        id: msrv
+        run: |
+          MSRV=$(python3 -c "import re;t=open('Cargo.toml').read();m=re.search(r'^rust-version\s*=\s*\"([^\"]+)\"',t,re.M);print(m.group(1) if m else '')")
+          echo "msrv=$MSRV" >> "$GITHUB_OUTPUT"
+
+      - name: Install MSRV toolchain
+        if: steps.msrv.outputs.msrv != ''
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ steps.msrv.outputs.msrv }}
+
+      - name: Test on declared MSRV
+        if: steps.msrv.outputs.msrv != ''
+        run: cargo +${{ steps.msrv.outputs.msrv }} test --locked
